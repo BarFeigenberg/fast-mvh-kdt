@@ -1,0 +1,1369 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CS Algorithms Lecture: MVH Fallback &amp; The Sufficient Residue R(s)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #0b1120;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body.rtl {
+      direction: rtl;
+      text-align: right;
+    }
+    .ltr-only { direction: ltr; text-align: left; }
+    @keyframes pulseRing {
+      0% { r: 22px; opacity: 0.75; }
+      70% { r: 32px; opacity: 0; }
+      100% { r: 32px; opacity: 0; }
+    }
+    .pulse-circle {
+      animation: pulseRing 1.8s infinite cubic-bezier(0.4, 0, 0.6, 1);
+    }
+    @keyframes popIn {
+      0% { transform: scale(0.92); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .animate-pop {
+      animation: popIn 0.25s ease-out forwards;
+    }
+    .step-pill {
+      transition: all 0.15s ease;
+    }
+    .step-pill:hover {
+      transform: translateY(-1px);
+    }
+    .code-hl {
+      background: rgba(250, 204, 21, 0.18);
+      border-left: 3px solid #facc15;
+      color: #fef08a;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body id="appBody" class="min-h-screen flex flex-col bg-[#0b1120] text-slate-100 p-3 md:p-4 select-none">
+
+  <!-- TOP HEADER & CONTROLS -->
+  <header class="bg-[#131c31] border border-slate-700/80 rounded-xl px-4 py-3 mb-3 shadow-lg flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-lg bg-indigo-600/30 border border-indigo-400/50 flex items-center justify-center text-xl font-bold text-indigo-300">
+        🎓
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <span id="actBadge" class="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">ACT I: BASICS</span>
+          <h1 id="mainTitle" class="text-base md:text-lg font-extrabold text-sky-300 tracking-tight">
+            Multi-Valued Heuristics (MVH): Why Fallback Happens &amp; The Residue R(s)
+          </h1>
+        </div>
+        <p id="subTitle" class="text-xs text-slate-400">
+          Interactive Step-by-Step CS Algorithms Walkthrough (2 Objectives: g₁ = Price, g₂ = Time)
+        </p>
+      </div>
+    </div>
+
+    <!-- Playback & Language Controls -->
+    <div class="flex items-center gap-2 flex-wrap">
+      <button onclick="prevStep()" id="btnPrev" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 transition flex items-center gap-1">
+        ◀ <span id="lblPrev">Prev</span>
+      </button>
+      <button onclick="toggleAutoPlay()" id="btnPlay" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 border border-indigo-400 text-xs font-bold text-white transition flex items-center gap-1 shadow">
+        ▶ <span id="lblPlay">Auto-Play</span>
+      </button>
+      <button onclick="nextStep()" id="btnNext" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 border border-sky-400 text-xs font-bold text-white transition flex items-center gap-1 shadow">
+        <span id="lblNext">Next</span> ▶
+      </button>
+      <div class="h-5 w-[1px] bg-slate-700 mx-1"></div>
+      <button onclick="toggleLang()" id="btnLang" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-xs font-bold text-amber-300 transition">
+        🇮🇱 עברית
+      </button>
+    </div>
+  </header>
+
+  <!-- STEPPER TIMELINE BAR -->
+  <div class="bg-[#131c31] border border-slate-700/80 rounded-xl px-3 py-2 mb-3">
+    <div id="stepPills" class="grid grid-cols-6 md:grid-cols-12 gap-1.5"></div>
+  </div>
+
+  <!-- TEACHER NARRATIVE BANNER ("WHAT + WHY") -->
+  <div id="narrativeBanner" class="bg-gradient-to-r from-indigo-950/90 via-slate-900 to-slate-900 border-l-4 border-sky-400 rounded-xl p-3.5 mb-3 shadow-md">
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-1">
+      <div class="flex items-center gap-2">
+        <span id="stepNumberBadge" class="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-sky-500 text-slate-950">STEP 1 / 12</span>
+        <h2 id="stepHeadline" class="text-sm md:text-base font-bold text-white"></h2>
+      </div>
+      <span id="stepTakeawayBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 self-start md:self-auto"></span>
+    </div>
+    <p id="stepExplanation" class="text-xs md:text-sm text-slate-200 leading-relaxed"></p>
+  </div>
+
+  <!-- 4-QUADRANT SYNCHRONIZED WORKBENCH -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1">
+
+    <!-- LEFT COLUMN (7 cols): GRAPH CANVAS + 2D COST SPACE PLOT -->
+    <div class="lg:col-span-7 flex flex-col gap-3">
+
+      <!-- QUADRANT 1: GRAPH SEARCH CANVAS -->
+      <div class="bg-[#131c31] border border-slate-700/80 rounded-xl p-3 flex flex-col shadow">
+        <div class="flex items-center justify-between border-b border-slate-700/70 pb-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span>
+            <h3 id="hdrGraph" class="text-xs font-bold uppercase tracking-wider text-slate-300">
+              1. Search Graph &amp; Multi-Valued Heuristics H(s)
+            </h3>
+          </div>
+          <div class="flex items-center gap-3 text-xs">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span> Path A: (10,3)</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-orange-400 inline-block"></span> Path B: (8,6)</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block"></span> Goal t: (10,12)</span>
+          </div>
+        </div>
+
+        <div class="w-full overflow-x-auto ltr-only">
+          <svg id="graphSvg" viewBox="0 0 680 230" class="w-full h-auto max-h-[235px] bg-[#0b1120] rounded-lg border border-slate-800"></svg>
+        </div>
+      </div>
+
+      <!-- QUADRANT 2: 2D COST-SPACE & PARETO FRONTIER PLOT -->
+      <div class="bg-[#131c31] border border-slate-700/80 rounded-xl p-3 flex flex-col flex-1 shadow">
+        <div class="flex items-center justify-between border-b border-slate-700/70 pb-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+            <h3 id="hdrPlot" class="text-xs font-bold uppercase tracking-wider text-slate-300">
+              2. 2D Cost Space at State s: g₁ (Price) vs. g₂ (Time / Truncated Tr)
+            </h3>
+          </div>
+          <span id="plotSubBadge" class="text-xs font-mono text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30">
+            Lower-Left is Better ↙
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center flex-1">
+          <div class="md:col-span-8 ltr-only">
+            <svg id="paretoSvg" viewBox="0 0 460 270" class="w-full h-auto bg-[#0b1120] rounded-lg border border-slate-800"></svg>
+          </div>
+          <!-- Plot Legend & Geometric Insight Box -->
+          <div class="md:col-span-4 flex flex-col gap-2 text-xs">
+            <div class="bg-slate-900/90 border border-slate-700 rounded-lg p-2.5">
+              <div class="font-bold text-slate-300 mb-1.5" id="lblGeomKey">Geometric Regions:</div>
+              <div class="flex items-center gap-2 mb-1">
+                <span class="w-3.5 h-3.5 rounded bg-emerald-500/30 border border-emerald-400 inline-block shrink-0"></span>
+                <span id="legTrueCone" class="text-slate-300">True 2D Dominance Cone (g'₁ ≤ g₁ AND g'₂ ≤ g₂)</span>
+              </div>
+              <div class="flex items-center gap-2 mb-1">
+                <span class="w-3.5 h-3.5 rounded bg-rose-500/25 border border-rose-400 border-dashed inline-block shrink-0"></span>
+                <span id="legFalseStrip" class="text-slate-300">False Tr Strip (g'₂ ≤ g₂ but g'₁ &gt; g₁)</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-3.5 h-3.5 rounded bg-purple-500/30 border border-purple-400 inline-block shrink-0"></span>
+                <span id="legResidueZone" class="text-slate-300">Residue R(s) Coverage Zone</span>
+              </div>
+            </div>
+            <div id="geomCallout" class="bg-indigo-950/60 border border-indigo-500/40 rounded-lg p-2.5 text-indigo-200 leading-snug">
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- RIGHT COLUMN (5 cols): CHOOSEH & OPEN HEAP + MEMORY & RESIDUE TABLES -->
+    <div class="lg:col-span-5 flex flex-col gap-3">
+
+      <!-- QUADRANT 3: CHOOSEH & OPEN PRIORITY QUEUE -->
+      <div class="bg-[#131c31] border border-slate-700/80 rounded-xl p-3 flex flex-col shadow">
+        <div class="flex items-center justify-between border-b border-slate-700/70 pb-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+            <h3 id="hdrQueue" class="text-xs font-bold uppercase tracking-wider text-slate-300">
+              3. ChooseH Calculation &amp; OPEN Min-Heap (Sorted by f₁)
+            </h3>
+          </div>
+          <span class="text-xs font-mono text-pink-300 bg-pink-500/15 px-2 py-0.5 rounded border border-pink-500/30">
+            Goal T = { Tr(t) = 12 }
+          </span>
+        </div>
+
+        <!-- ChooseH Workbench Box -->
+        <div id="chooseHBox" class="mb-2.5"></div>
+
+        <!-- OPEN Heap Visual Stack -->
+        <div>
+          <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+            <span id="lblOpenHeapHeader">OPEN Priority Queue (Pops Minimum f₁ = g₁ + h₁ First):</span>
+            <span class="font-mono text-slate-400">Min-Heap</span>
+          </div>
+          <div id="openHeapContainer" class="flex flex-col gap-1.5 min-h-[76px]"></div>
+        </div>
+      </div>
+
+      <!-- QUADRANT 4: STATE s MEMORY TABLE: F(s), R(s), G_cl(s) & CHECKLIST -->
+      <div class="bg-[#131c31] border border-slate-700/80 rounded-xl p-3 flex flex-col flex-1 shadow justify-between">
+        <div>
+          <div class="flex items-center justify-between border-b border-slate-700/70 pb-2 mb-2">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-purple-400"></span>
+              <h3 id="hdrMemory" class="text-xs font-bold uppercase tracking-wider text-slate-300">
+                4. State s Memory: Frontier F(s) vs. Residue R(s)
+              </h3>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs font-mono">
+              <span class="text-slate-400">max g₁(s) =</span>
+              <span id="maxG1Badge" class="px-2 py-0.5 rounded font-bold bg-slate-800 text-amber-300 border border-slate-600">-∞</span>
+            </div>
+          </div>
+
+          <!-- Memory Tables Grid -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-2.5">
+            <!-- Active Frontier F(s) -->
+            <div class="bg-[#0b1120] border border-emerald-500/40 rounded-lg p-2">
+              <div class="text-xs font-bold text-emerald-300 flex items-center justify-between mb-1">
+                <span id="lblFsTitle">Active Frontier F(s)</span>
+                <span class="text-xs font-mono text-emerald-400/80">Checked 1st</span>
+              </div>
+              <div id="fsList" class="flex flex-col gap-1 text-xs font-mono min-h-[48px]"></div>
+            </div>
+
+            <!-- Sufficient Residue R(s) -->
+            <div class="bg-[#0b1120] border border-purple-500/40 rounded-lg p-2">
+              <div class="text-xs font-bold text-purple-300 flex items-center justify-between mb-1">
+                <span id="lblRsTitle">Residue Set R(s)</span>
+                <span class="text-xs font-mono text-purple-400/80">Evicted: p₁ &lt; b₁</span>
+              </div>
+              <div id="rsList" class="flex flex-col gap-1 text-xs font-mono min-h-[48px]"></div>
+            </div>
+          </div>
+
+          <!-- Discarded Redundant Evictions Box -->
+          <div id="trashBox" class="bg-slate-900/80 border border-slate-700/80 rounded-lg p-2 mb-2.5 text-xs">
+            <div class="flex items-center justify-between text-slate-400 font-semibold mb-1">
+              <span id="lblTrashTitle">🗑️ Discarded Redundant Evictions (Evicted with b₁ ≤ p₁ — Never Needed!):</span>
+            </div>
+            <div id="trashList" class="font-mono text-slate-400"></div>
+          </div>
+        </div>
+
+        <!-- 3-Step Local Dominance Diagnostic Checklist -->
+        <div class="bg-[#0b1120] border border-slate-800 rounded-lg p-2.5">
+          <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5" id="lblCheckTitle">
+            LocalDom(s, g) Diagnostic Decision Pipeline:
+          </div>
+          <div id="checklistContainer" class="flex flex-col gap-1.5 text-xs"></div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <script>
+    let lang = 'en';
+    let currentStep = 0;
+    let playTimer = null;
+
+    const STEPS = [
+      // ==================== ACT I: THE BASICS ====================
+      {
+        act: { en: "ACT I: ALGORITHMIC BASICS", he: "מערכה א': יסודות האלגוריתם" },
+        pill: { en: "1. Rules", he: "1. חוקים" },
+        headline: {
+          en: "Welcome to Bi-Objective Search (M = 2): Price (g₁) & Time (g₂)",
+          he: "ברוכים הבאים לחיפוש דו-ממדי (M = 2): מחיר (g₁) וזמן (g₂)"
+        },
+        takeaway: {
+          en: "Concept: Pareto Dominance & Dimensionality Reduction (Tr)",
+          he: "מושג יסוד: שליטת פארטו והפחתת ממדים (Tr)"
+        },
+        explanation: {
+          en: "Imagine navigating a map where every road has TWO costs: Price (g₁) and Time (g₂). A path X dominates path Y (written X ⪯ Y) ONLY if X is ≤ Y in BOTH Price and Time. To check dominance fast at state s, Dimensionality Reduction (Tr) drops the first coordinate g₁ and checks only Time: Tr(g) = g₂. Why is dropping g₁ normally safe? Because if OPEN pops paths in increasing order of g₁, any earlier path is ALREADY cheaper in g₁!",
+          he: "דמיינו מפה שבה לכל כביש יש שני מחירים: כסף (g₁) וזמן (g₂). מסלול X שולט על מסלול Y (נסמן X ⪯ Y) אך ורק אם הוא טוב או שווה לו בשני המדדים גם יחד. כדי להאיץ בדיקות בצומת s, שיטת הפחתת הממדים (Tr) משמיטה את ציר המחיר g₁ ובודקת רק את הזמן: Tr(g) = g₂. מדוע זה בטוח בחיפוש רגיל? כי אם תור הקדימויות שולף מסלולים בסדר עולה של g₁, כל מסלול שנשלף קודם הוא בהכרח כבר זול יותר ב-g₁!"
+        },
+        geomNote: {
+          en: "In 2D (g₁, g₂), a point dominates everything UP and to the RIGHT of it (higher price AND higher time).",
+          he: "במרחב דו-ממדי (g₁, g₂), נקודה שולטת רק על מה שנמצא ימינה ולמעלה ממנה (יקר יותר וגם איטי יותר)."
+        },
+        graphState: { activeNodes: [1, 4, 5], activeEdges: [], showA: false, showB: false, showGoal: false },
+        plotState: { points: [], candidate: null, showTrStrip: false, showTrueCone: false, showResidueZone: false },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-slate-900 border border-slate-700 text-xs text-slate-300">
+                <strong>Key Formula:</strong> Each path has accumulated cost <code class="text-sky-300">g = (g₁, g₂)</code> + heuristic estimate to goal <code class="text-indigo-300">h = (h₁, h₂)</code> = total estimate <code class="text-amber-300">f = (f₁, f₂)</code>.<br/>
+                OPEN is a Min-Heap ordered by primary key <code class="text-amber-300 font-bold">f₁ = g₁ + h₁</code>.
+               </div>`,
+          he: `<div class="p-2 rounded bg-slate-900 border border-slate-700 text-xs text-slate-300">
+                <strong>נוסחת המפתח:</strong> לכל מסלול יש עלות שנצברה <code class="text-sky-300">g = (g₁, g₂)</code> + הערכת יוריסטיקה ליעד <code class="text-indigo-300">h = (h₁, h₂)</code> = הערכה כוללת <code class="text-amber-300">f = (f₁, f₂)</code>.<br/>
+                תור OPEN הוא ערימת מינימום הממוינת לפי <code class="text-amber-300 font-bold">f₁ = g₁ + h₁</code>.
+               </div>`
+        },
+        openHeap: [],
+        maxG1: "-∞",
+        fs: [],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "1. Truncated Check: Tr(p) ≤ Tr(g)  [Is p₂ ≤ g₂?]", he: "1. בדיקה מקוצצת: Tr(p) ≤ Tr(g) [האם p₂ ≤ g₂?]" }, status: "idle", badge: "WAIT" },
+          { label: { en: "2. Monotonicity / Witness Guard: Is p₁ ≤ g₁?", he: "2. הגנת מונוטוניות / עד מלא: האם p₁ ≤ g₁?" }, status: "idle", badge: "WAIT" },
+          { label: { en: "3. Fallback Check: Query Residue Set R(s)", he: "3. בדיקת Fallback: תשאול קבוצת השארית R(s)" }, status: "idle", badge: "WAIT" }
+        ]
+      },
+
+      // ==================== STEP 2: SETUP ====================
+      {
+        act: { en: "ACT I: ALGORITHMIC BASICS", he: "מערכה א': יסודות האלגוריתם" },
+        pill: { en: "2. Map & MVH", he: "2. מפה ו-MVH" },
+        headline: {
+          en: "The Setup: Known Goal Solution t = (10, 12) & Two Heuristics at State s",
+          he: "תמונת הפתיחה: פתרון יעד ידוע t = (10, 12) ושתי יוריסטיקות בצומת s"
+        },
+        takeaway: {
+          en: "Goal Frontier T = {12} | H(s) = ⟨ h¹=(2,8), h²=(6,2) ⟩",
+          he: "חזית היעד T = {12} | H(s) = ⟨ h¹=(2,8), h²=(6,2) ⟩"
+        },
+        explanation: {
+          en: "Look at the left branch (1 → u₃ → Goal): the search already found a complete path to the Goal with cost t = (10, 12) (popped at f₁ = 10). Its truncated cost is stored in the Goal Frontier: T = { Tr(t) = 12 }. Meanwhile, at state s, we have a Multi-Valued Heuristic H(s) containing TWO trade-off estimates to the goal, sorted by h₁: h¹ = (2, 8) (cheap price +2, slow time +8) and h² = (6, 2) (expensive price +6, fast time +2).",
+          he: "הביטו בענף השמאלי (1 ← u₃ ← Goal): החיפוש כבר מצא מסלול שלם ליעד בעלות t = (10, 12) (נשלף ב-f₁ = 10). העלות המקוצצת שלו נשמרת בחזית היעד: T = { Tr(t) = 12 }. במקביל, בצומת s יש לנו יוריסטיקה מרובת-ערכים H(s) עם שתי הערכות המשך ליעד הממוינות לפי h₁: הראשונה h¹ = (2, 8) (זולה בכסף +2, איטית בזמן +8) והשנייה h² = (6, 2) (יקרה בכסף +6, מהירה בזמן +2)."
+        },
+        geomNote: {
+          en: "Any new path whose estimated total cost f has f₁ ≥ 10 and f₂ ≥ 12 is useless because Goal t=(10,12) already beats it!",
+          he: "כל מסלול שהערכת הסיום שלו f מקיימת f₁ ≥ 10 וגם f₂ ≥ 12 הוא חסר תועלת, כי פתרון היעד t=(10,12) כבר מנצח אותו!"
+        },
+        graphState: { activeNodes: [1, 6, 5, 4], activeEdges: ["1-6", "6-5"], showA: false, showB: false, showGoal: true },
+        plotState: { points: [], candidate: null, showTrStrip: false, showTrueCone: false, showResidueZone: false },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-pink-950/40 border border-pink-500/40 text-xs text-pink-200">
+                <strong>Goal Frontier T Updated:</strong> Solution <code class="font-bold">t = (10, 12)</code> reached Goal.<br/>
+                Truncated Goal Frontier stores <code class="font-bold text-pink-300">T = { 12 }</code> (in g₂). Any future estimate with <code class="font-bold">f₂ ≥ 12</code> is dominated by T!
+               </div>`,
+          he: `<div class="p-2 rounded bg-pink-950/40 border border-pink-500/40 text-xs text-pink-200">
+                <strong>חזית היעד T עודכנה:</strong> הפתרון <code class="font-bold">t = (10, 12)</code> הגיע ליעד.<br/>
+                חזית היעד המקוצצת שומרת <code class="font-bold text-pink-300">T = { 12 }</code> (בציר g₂). כל הערכה עתידית עם <code class="font-bold">f₂ ≥ 12</code> נשלטת ע"י T!
+               </div>`
+        },
+        openHeap: [],
+        maxG1: "-∞",
+        fs: [],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "Goal Solution t = (10, 12) recorded in T = {12}", he: "פתרון היעד t = (10, 12) נרשם ב-T = {12}" }, status: "ok", badge: "DONE" },
+          { label: { en: "State s holds H(s) = ⟨ h¹=(2,8), h²=(6,2) ⟩", he: "צומת s מחזיק את H(s) = ⟨ h¹=(2,8), h²=(6,2) ⟩" }, status: "ok", badge: "READY" },
+          { label: { en: "Waiting for Paths A and B to reach state s...", he: "ממתין להגעת מסלולים A ו-B לצומת s..." }, status: "idle", badge: "NEXT" }
+        ]
+      },
+
+      // ==================== STEP 3: PATH A ARRIVES ====================
+      {
+        act: { en: "ACT II: THE 2D NUMERICAL TRACE", he: "מערכה ב': מעקב מספרי דו-ממדי" },
+        pill: { en: "3. Path A", he: "3. מסלול A" },
+        headline: {
+          en: "Step 1a: Path A Arrives at State s with g(A) = (10, 3)",
+          he: "שלב 1א: מסלול A מגיע לצומת s עם עלות g(A) = (10, 3)"
+        },
+        takeaway: {
+          en: "Path A binds to h¹=(2,8) → Enters OPEN with key f₁(A) = 12",
+          he: "מסלול A מצומד ל-h¹=(2,8) ← נכנס ל-OPEN עם מפתח f₁(A) = 12"
+        },
+        explanation: {
+          en: "Path A travels via parent u₁ (1 → u₁ → s) with accumulated cost g(A) = (2+8, 1+2) = (10, 3). Now ChooseH tests the first heuristic h¹ = (2, 8): estimated total cost is f(A) = g(A) + h¹ = (10+2, 3+8) = (12, 11). We check against the Goal Frontier T = {12}: Is 12 ≤ 11? FALSE! (11 is faster than 12). So h¹ is VALID! Path A enters OPEN with priority key f₁(A) = 12.",
+          he: "מסלול A מגיע דרך u₁ (1 ← u₁ ← s) עם עלות צבורה g(A) = (2+8, 1+2) = (10, 3). כעת ChooseH בודקת את היוריסטיקה הראשונה h¹ = (2, 8): העלות הכוללת החזויה היא f(A) = g(A) + h¹ = (10+2, 3+8) = (12, 11). בודקים מול חזית היעד T = {12}: האם 12 ≤ 11? לא! (זמן 11 מהיר מ-12). לכן h¹ תקפה! מסלול A מוכנס ל-OPEN עם מפתח קדימות f₁(A) = 12."
+        },
+        geomNote: {
+          en: "Path A is at (10, 3) in cost space: expensive in g₁ (10), but very fast in g₂ (3).",
+          he: "מסלול A נמצא בנקודה (10, 3): יקר בציר המחיר g₁ (10), אך מהיר מאוד בציר הזמן g₂ (3)."
+        },
+        graphState: { activeNodes: [1, 2, 4], activeEdges: ["1-2", "2-4"], showA: true, showB: false, showGoal: true },
+        plotState: {
+          points: [{ id: "A", g: [10, 3], color: "#38bdf8", label: "Path A (10,3) [in OPEN]" }],
+          candidate: null, showTrStrip: false, showTrueCone: false, showResidueZone: false
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-sky-950/40 border border-sky-500/40 text-xs font-mono">
+                <div class="font-bold text-sky-300 mb-1">ChooseH for Path A: g(A) = (10, 3)</div>
+                <div class="flex items-center justify-between text-emerald-300">
+                  <span>Try h¹=(2,8): f = (10+2, 3+8) = (12, 11)</span>
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 font-bold">12 ≤ 11? FALSE ✔ ACCEPTED</span>
+                </div>
+               </div>`,
+          he: `<div class="p-2 rounded bg-sky-950/40 border border-sky-500/40 text-xs font-mono">
+                <div class="font-bold text-sky-300 mb-1">ChooseH עבור מסלול A: g(A) = (10, 3)</div>
+                <div class="flex items-center justify-between text-emerald-300">
+                  <span>ניסיון h¹=(2,8): f = (10+2, 3+8) = (12, 11)</span>
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 font-bold">12 ≤ 11? לא ✔ אושרה</span>
+                </div>
+               </div>`
+        },
+        openHeap: [
+          { name: "Path A @ s", g: "(10, 3)", h: "h¹=(2, 8)", f: "(12, 11)", key: 12, color: "sky", badge: "TOP (f₁=12)" }
+        ],
+        maxG1: "-∞",
+        fs: [],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "ChooseH tests h¹=(2,8): Tr(f)=11 < 12 (Not dominated by T)", he: "ChooseH בודקת h¹=(2,8): Tr(f)=11 < 12 (לא נשלט ע\"י T)" }, status: "ok", badge: "ACCEPT h¹" },
+          { label: { en: "Enqueue Path A in OPEN with priority key f₁ = 10 + 2 = 12", he: "הכנסת מסלול A ל-OPEN עם מפתח קדימות f₁ = 10 + 2 = 12" }, status: "ok", badge: "f₁ = 12" }
+        ]
+      },
+
+      // ==================== STEP 4: PATH B ARRIVES (h1 PRUNED!) ====================
+      {
+        act: { en: "ACT II: THE 2D NUMERICAL TRACE", he: "מערכה ב': מעקב מספרי דו-ממדי" },
+        pill: { en: "4. Path B", he: "4. מסלול B" },
+        headline: {
+          en: "Step 1b: Path B Arrives with g(B) = (8, 6) — h¹ is Refuted by Goal T!",
+          he: "שלב 1ב: מסלול B מגיע עם g(B) = (8, 6) — יוריסטיקה h¹ נפסלת ע\"י היעד!"
+        },
+        takeaway: {
+          en: "h¹ Pruned! Path B forced onto h²=(6,2) → Key inflated to f₁(B) = 14!",
+          he: "h¹ נפסלה! מסלול B נאלץ לקחת את h²=(6,2) ← המפתח מתנפח ל-f₁(B) = 14!"
+        },
+        explanation: {
+          en: "Path B reaches state s via u₂ (1 → u₂ → s) with cost g(B) = (8, 6). Notice: Path B is CHEAPER than Path A in Price (g₁ = 8 < 10)! ChooseH tests h¹ = (2, 8) first: f = (8+2, 6+8) = (10, 14). Goal check vs T = {12}: Is 12 ≤ 14? TRUE! Completing B via h¹ is guaranteed worse than the known goal t=(10,12)! So h¹ is PRUNED. ChooseH moves to h² = (6, 2): f(B) = (8+6, 6+2) = (14, 8). Since 12 ≤ 8 is False, h² is accepted! Path B enters OPEN with priority key f₁(B) = 14.",
+          he: "מסלול B מגיע לצומת s דרך u₂ עם עלות g(B) = (8, 6). שימו לב: מסלול B זול יותר ממסלול A במחיר (g₁ = 8 לעומת 10)! פונקציית ChooseH מנסה תחילה את h¹ = (2, 8): מתקבל f = (8+2, 6+8) = (10, 14). בדיקת יעד מול T = {12}: האם 12 ≤ 14? כן! סיום דרך h¹ מובטח להיות גרוע מפתרון היעד הקיים t=(10,12)! לכן h¹ נפסלת. עוברים ל-h² = (6, 2): מתקבל f(B) = (8+6, 6+2) = (14, 8). מאחר ש-12 ≤ 8 שקר, h² מאושרת! מסלול B נכנס ל-OPEN עם מפתח מנופח f₁(B) = 14."
+        },
+        geomNote: {
+          en: "Look at the 2D plot: Path A (10,3) and Path B (8,6) do NOT dominate each other! B is left of A (8 < 10), A is below B (3 < 6).",
+          he: "הביטו בגרף הדו-ממדי: מסלול A (10,3) ומסלול B (8,6) אינם שולטים זה בזה! B נמצא משמאל ל-A (8 < 10), ואילו A מתחת ל-B (3 < 6)."
+        },
+        graphState: { activeNodes: [1, 3, 4], activeEdges: ["1-3", "3-4"], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "A", g: [10, 3], color: "#38bdf8", label: "Path A (10,3) [f₁=12]" },
+            { id: "B", g: [8, 6], color: "#fb923c", label: "Path B (8,6) [f₁=14]" }
+          ],
+          candidate: null, showTrStrip: false, showTrueCone: false, showResidueZone: false
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-orange-950/40 border border-orange-500/40 text-xs font-mono space-y-1">
+                <div class="font-bold text-orange-300">ChooseH for Path B: g(B) = (8, 6)</div>
+                <div class="flex items-center justify-between text-rose-400 line-through">
+                  <span>1. Try h¹=(2,8): f = (8+2, 6+8) = (10, 14)</span>
+                  <span class="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 font-bold no-underline">12 ≤ 14? TRUE ✖ PRUNED BY T</span>
+                </div>
+                <div class="flex items-center justify-between text-emerald-300">
+                  <span>2. Try h²=(6,2): f = (8+6, 6+2) = (14, 8)</span>
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 font-bold">12 ≤ 8? FALSE ✔ ACCEPTED</span>
+                </div>
+               </div>`,
+          he: `<div class="p-2 rounded bg-orange-950/40 border border-orange-500/40 text-xs font-mono space-y-1">
+                <div class="font-bold text-orange-300">ChooseH עבור מסלול B: g(B) = (8, 6)</div>
+                <div class="flex items-center justify-between text-rose-400 line-through">
+                  <span>1. ניסיון h¹=(2,8): f = (8+2, 6+8) = (10, 14)</span>
+                  <span class="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 font-bold no-underline">12 ≤ 14? כן ✖ נפסלה ע"י T</span>
+                </div>
+                <div class="flex items-center justify-between text-emerald-300">
+                  <span>2. ניסיון h²=(6,2): f = (8+6, 6+2) = (14, 8)</span>
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 font-bold">12 ≤ 8? לא ✔ אושרה</span>
+                </div>
+               </div>`
+        },
+        openHeap: [
+          { name: "Path A @ s", g: "(10, 3)", h: "h¹=(2, 8)", f: "(12, 11)", key: 12, color: "sky", badge: "1st in OPEN (f₁=12)" },
+          { name: "Path B @ s", g: "(8, 6)", h: "h²=(6, 2)", f: "(14, 8)", key: 14, color: "orange", badge: "2nd in OPEN (f₁=14)" }
+        ],
+        maxG1: "-∞",
+        fs: [],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "Test h¹=(2,8): f=(10,14) is dominated by Goal t=(10,12)", he: "בדיקת h¹=(2,8): f=(10,14) נשלט ע\"י פתרון היעד t=(10,12)" }, status: "err", badge: "PRUNED" },
+          { label: { en: "Switch to h²=(6,2): f=(14,8) survives Goal check", he: "מעבר ל-h²=(6,2): f=(14,8) שורד את בדיקת היעד" }, status: "ok", badge: "ACCEPT h²" },
+          { label: { en: "Priority Inflation: h²₁ - h¹₁ = 6 - 2 = +4 added to f₁(B)!", he: "ניפוח קדימות: h²₁ - h¹₁ = 6 - 2 = +4 התווספו ל-f₁(B)!" }, status: "warn", badge: "f₁ = 14" }
+        ]
+      },
+
+      // ==================== STEP 5: WHY ONLY IN MVH & POP PATH A ====================
+      {
+        act: { en: "ACT II: THE 2D NUMERICAL TRACE", he: "מערכה ב': מעקב מספרי דו-ממדי" },
+        pill: { en: "5. Pop A", he: "5. שליפת A" },
+        headline: {
+          en: "Step 2: OPEN Pops Path A First (f₁ = 12 < 14) — Why This Happens ONLY in MVH!",
+          he: "שלב 2: תור OPEN שולף את מסלול A ראשון (12 < 14) — מדוע זה קורה רק ב-MVH!"
+        },
+        takeaway: {
+          en: "Path A Expanded → F(s) = {(10, 3)}, max g₁(s) = 10",
+          he: "מסלול A מורחב ← F(s) = {(10, 3)}, max g₁(s) = 10"
+        },
+        explanation: {
+          en: "Look at OPEN: Path A has f₁ = 12, while Path B has f₁ = 14. Because 12 < 14, OPEN pops Path A FIRST—even though Path A has a WORSE g₁ (10 > 8)! Why can this NEVER happen in single-heuristic search? With a single heuristic h(s), both paths add the exact same h₁(s), so g₁(B)=8 < g₁(A)=10 guarantees f₁(B) < f₁(A). Only under MVH can two paths at state s bind to different heuristics (h¹ vs h²), reversing their pop order! Path A is now committed to F(s) = {(10, 3)} and sets max g₁(s) = 10.",
+          he: "הביטו ב-OPEN: למסלול A יש f₁ = 12, ולמסלול B יש f₁ = 14. מאחר ש-12 < 14, התור שולף את מסלול A ראשון—למרות שלמסלול A יש עלות g₁ גרועה יותר (10 > 8)! מדוע זה לעולם לא יכול לקרות בחיפוש עם יוריסטיקה יחידה? ביוריסטיקה יחידה h(s), שני המסלולים מוסיפים בדיוק אותו קבוע h₁(s), ולכן 8 < 10 מבטיח מתמטית ש-f₁(B) < f₁(A). רק ב-MVH שני מסלולים באותו צומת מצומדים ליוריסטיקות שונות, מה שהופך את סדר השליפה! מסלול A מוכנס ל-F(s) = {(10, 3)} ומעדכן max g₁(s) = 10."
+        },
+        geomNote: {
+          en: "Path A (10,3) is now expanded at s. Its true dominance cone is shaded green (g₁ ≥ 10 AND g₂ ≥ 3).",
+          he: "מסלול A (10,3) הורחב בצומת s. חרוט השליטה האמיתי שלו צבוע בירוק (g₁ ≥ 10 וגם g₂ ≥ 3)."
+        },
+        graphState: { activeNodes: [4], activeEdges: ["2-4"], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "A", g: [10, 3], color: "#38bdf8", label: "A (10,3) in F(s)" }
+          ],
+          candidate: { id: "B", g: [8, 6], color: "#fb923c", label: "B (8,6) waiting in OPEN" },
+          showTrStrip: false, showTrueCone: true, showResidueZone: false
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200">
+                <strong>Why Monotonicity Never Breaks in Single-Heuristic A*:</strong><br/>
+                Single h(s): <code class="text-white">g₁(B) &lt; g₁(A) ⟹ g₁(B) + h₁(s) &lt; g₁(A) + h₁(s) ⟹ B pops first!</code><br/>
+                In MVH: <code class="text-rose-300">g₁(B) + h²₁ = 8 + 6 = 14 &gt; 10 + 2 = 12 = g₁(A) + h¹₁ ⟹ A pops first!</code>
+               </div>`,
+          he: `<div class="p-2 rounded bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200">
+                <strong>מדוע המונוטוניות לעולם לא נשברת ביוריסטיקה יחידה:</strong><br/>
+                יוריסטיקה יחידה: <code class="text-white">g₁(B) &lt; g₁(A) ⟹ g₁(B) + h₁(s) &lt; g₁(A) + h₁(s) ⟹ B נשלף ראשון!</code><br/>
+                ב-MVH: <code class="text-rose-300">g₁(B) + h²₁ = 8 + 6 = 14 &gt; 10 + 2 = 12 = g₁(A) + h¹₁ ⟹ A נשלף ראשון!</code>
+               </div>`
+        },
+        openHeap: [
+          { name: "Path A @ s [POPPED!]", g: "(10, 3)", h: "h¹=(2, 8)", f: "(12, 11)", key: 12, color: "emerald", badge: "EXPANDING NOW" },
+          { name: "Path B @ s", g: "(8, 6)", h: "h²=(6, 2)", f: "(14, 8)", key: 14, color: "orange", badge: "NEXT (f₁=14)" }
+        ],
+        maxG1: "10",
+        fs: [{ id: "A", g: "(10, 3)", tr: "Tr = 3" }],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "Pop Path A (f₁ = 12) from OPEN", he: "שליפת מסלול A (f₁ = 12) מתור OPEN" }, status: "ok", badge: "POPPED" },
+          { label: { en: "Insert Path A into Active Frontier F(s) = {(10, 3)}", he: "הכנסת מסלול A לחזית הפעילה F(s) = {(10, 3)}" }, status: "ok", badge: "Tr(A) = 3" },
+          { label: { en: "Update Monotonicity Register: max g₁(s) = 10", he: "עדכון אוגר המונוטוניות: max g₁(s) = 10" }, status: "warn", badge: "max g₁ = 10" }
+        ]
+      },
+
+      // ==================== STEP 6: POP PATH B & THE FALSE DOMINANCE TRAP ====================
+      {
+        act: { en: "ACT II: THE 2D NUMERICAL TRACE", he: "מערכה ב': מעקב מספרי דו-ממדי" },
+        pill: { en: "6. Tr Trap!", he: "6. מלכודת Tr!" },
+        headline: {
+          en: "Step 3: OPEN Pops Path B (8, 6) — The Truncated False Dominance Trap!",
+          he: "שלב 3: שליפת מסלול B (8, 6) — מלכודת השליטה השגויה של הקיצוץ (Tr)!"
+        },
+        takeaway: {
+          en: "ALARM! Tr(A)=3 ≤ Tr(B)=6 is TRUE, but max g₁ (10) ≤ g₁(B) (8) is FALSE!",
+          he: "אזעקה! Tr(A)=3 ≤ Tr(B)=6 מתקיים, אך max g₁ (10) ≤ g₁(B) (8) שקר!"
+        },
+        explanation: {
+          en: "Next, OPEN pops Path B (f₁ = 14) with cost g(B) = (8, 6). Look at What LocalDom does: Step 1 (Truncated Check): It compares only g₂: Is Tr(A) ≤ Tr(B)? Is 3 ≤ 6? TRUE! Looking only at g₂, Path A falsely appears to dominate Path B! If we pruned Path B here, we would illegally destroy a Pareto-optimal path! Step 2 (Monotonicity Guard): Before pruning, the algorithm checks: Is max g₁(s) ≤ g₁(B)? Is 10 ≤ 8? FALSE! Arrival g₁ dropped from 10 to 8! The truncated check is declared UNTRUSTWORTHY!",
+          he: "כעת תור OPEN שולף את מסלול B (f₁ = 14) עם עלות g(B) = (8, 6). ראו מה קורה בבדיקת הדומיננטיות המקומית: שלב 1 (בדיקת הקיצוץ Tr): משווים רק את ציר הזמן g₂: האם Tr(A) ≤ Tr(B)? האם 3 ≤ 6? כן! בהסתכלות על g₂ בלבד, נדמה בטעות שמסלול A שולט על מסלול B! אם היינו גוזמים כאן, היינו משמידים מסלול פארטו-אופטימלי חוקי! שלב 2 (הגנת המונוטוניות): לפני גיזום, האלגוריתם בודק: האם max g₁(s) ≤ g₁(B)? האם 10 ≤ 8? שקר! ערך ה-g₁ צנח מ-10 ל-8! בדיקת הקיצוץ מוכרזת כבלתי אמינה!"
+        },
+        geomNote: {
+          en: "Look at the red dashed strip (g₂ ≥ 3): Path B (8,6) lands inside the Tr strip, but OUTSIDE A's green true cone!",
+          he: "הביטו ברצועה האדומה המקווקוות (g₂ ≥ 3): מסלול B (8,6) נופל בתוך רצועת ה-Tr המטעה, אך מחוץ לחרוט הירוק האמיתי של A!"
+        },
+        graphState: { activeNodes: [4], activeEdges: ["3-4"], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "A", g: [10, 3], color: "#38bdf8", label: "A (10,3) in F(s)" }
+          ],
+          candidate: { id: "B", g: [8, 6], color: "#fb923c", label: "Candidate B (8,6) — IN FALSE Tr STRIP!" },
+          showTrStrip: true, showTrueCone: true, showResidueZone: false
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-rose-950/50 border border-rose-500/60 text-xs text-rose-200">
+                <strong>🚨 THE FALSE DOMINANCE TRAP:</strong><br/>
+                • Truncated test sees only <code class="text-white">g₂</code>: <code class="text-rose-300 font-bold">3 ≤ 6 (True)</code> → thinks A dominates B!<br/>
+                • Monotonicity test checks <code class="text-white">g₁</code>: <code class="text-amber-300 font-bold">max g₁ (10) ≤ g₁(B) (8)? FALSE!</code><br/>
+                • <strong>Conclusion:</strong> Monotonicity broke! We MUST execute <strong>FALLBACK</strong>!
+               </div>`,
+          he: `<div class="p-2 rounded bg-rose-950/50 border border-rose-500/60 text-xs text-rose-200">
+                <strong>🚨 מלכודת הדומיננטיות השגויה:</strong><br/>
+                • הבדיקה המקוצצת רואה רק את <code class="text-white">g₂</code>: <code class="text-rose-300 font-bold">3 ≤ 6 (אמת)</code> ← חושבת ש-A שולט ב-B!<br/>
+                • בדיקת המונוטוניות בודקת את <code class="text-white">g₁</code>: <code class="text-amber-300 font-bold">max g₁ (10) ≤ g₁(B) (8)? שקר!</code><br/>
+                • <strong>מסקנה:</strong> המונוטוניות נשברה! חובה להפעיל <strong>נסיגה (Fallback)</strong>!
+               </div>`
+        },
+        openHeap: [
+          { name: "Path B @ s [POPPED!]", g: "(8, 6)", h: "h²=(6, 2)", f: "(14, 8)", key: 14, color: "orange", badge: "CHECKING @ s" }
+        ],
+        maxG1: "10",
+        fs: [{ id: "A", g: "(10, 3)", tr: "Tr = 3 (10 > 8!)" }],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "1. Truncated Check: Is Tr(A)=3 ≤ Tr(B)=6?", he: "1. בדיקה מקוצצת: האם Tr(A)=3 ≤ Tr(B)=6?" }, status: "warn", badge: "TRUE (3 ≤ 6)" },
+          { label: { en: "2. Monotonicity Guard: Is max g₁(10) ≤ g₁(B)(8)?", he: "2. הגנת מונוטוניות: האם max g₁(10) ≤ g₁(B)(8)?" }, status: "err", badge: "FALSE! (10 > 8)" },
+          { label: { en: "3. Trigger Mandatory Fallback (Full 2D Check)!", he: "3. הפעלת Fallback חובה (בדיקה דו-ממדית מלאה)!" }, status: "warn", badge: "FALLBACK!" }
+        ]
+      },
+
+      // ==================== STEP 7: FALLBACK SAVES PATH B ====================
+      {
+        act: { en: "ACT II: THE 2D NUMERICAL TRACE", he: "מערכה ב': מעקב מספרי דו-ממדי" },
+        pill: { en: "7. Fallback!", he: "7. נסיגה!" },
+        headline: {
+          en: "Step 4: Fallback Executed — Full 2D Comparison Saves Path B!",
+          he: "שלב 4: ביצוע הנסיגה (Fallback) — השוואה דו-ממדית מלאה מצילה את מסלול B!"
+        },
+        takeaway: {
+          en: "GOOD FALLBACK! (10,3) ⋠ (8,6) → Path B Survives & Enters F(s)!",
+          he: "נסיגה מוצלחת (Good Fallback)! (10,3) ⋠ (8,6) ← מסלול B ניצל ונכנס ל-F(s)!"
+        },
+        explanation: {
+          en: "Because the truncated check was untrustworthy, the algorithm falls back to comparing all M=2 coordinates between A = (10, 3) and B = (8, 6): Dim 1 (Price): Is 10 ≤ 8? FALSE! (Path B is cheaper by 2 units). Dim 2 (Time): Is 3 ≤ 6? TRUE! (Path A is faster by 3 units). Verdict: NEITHER dominates the other! Path B is a valid Pareto-optimal trade-off! Path B is SAVED (a 'Good Fallback') and added to F(s) = {(10, 3), (8, 6)}.",
+          he: "מאחר שהבדיקה המקוצצת לא הייתה אמינה, האלגוריתם מבצע Fallback ומשווה את כל M=2 הממדים בין A = (10, 3) לבין B = (8, 6): ממד 1 (מחיר): האם 10 ≤ 8? שקר! (מסלול B זול ב-2 יחידות). ממד 2 (זמן): האם 3 ≤ 6? אמת! (מסלול A מהיר ב-3 יחידות). פסק דין: אף אחד לא שולט בשני! מסלול B הוא פתרון פארטו-אופטימלי חוקי! מסלול B ניצל (Good Fallback) ומתווסף לחזית הפעילה: F(s) = {(10, 3), (8, 6)}."
+        },
+        geomNote: {
+          en: "Now F(s) holds the 2-point Pareto staircase: B (8,6) and A (10,3). Both green cones are active!",
+          he: "כעת F(s) מחזיקה מדרגת פארטו בת 2 נקודות: B (8,6) ו-A (10,3). שני החרוטים הירוקים פעילים!"
+        },
+        graphState: { activeNodes: [4, 5], activeEdges: ["3-4", "4-5"], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "A", g: [10, 3], color: "#38bdf8", label: "A (10,3) in F(s)" },
+            { id: "B", g: [8, 6], color: "#4ade80", label: "B (8,6) SAVED in F(s)!" }
+          ],
+          candidate: null, showTrStrip: false, showTrueCone: true, showResidueZone: false
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-emerald-950/50 border border-emerald-500/50 text-xs font-mono text-emerald-200">
+                <div class="font-bold text-emerald-300 mb-1">✔ Full 2D Fallback Check: Does (10, 3) ⪯ (8, 6)?</div>
+                <div>• Dim 1 (g₁): Is 10 ≤ 8? <span class="text-rose-400 font-bold">FALSE</span> (8 is better than 10!)</div>
+                <div>• Dim 2 (g₂): Is  3 ≤ 6? <span class="text-emerald-400 font-bold">TRUE</span></div>
+                <div class="mt-1 font-bold text-white">Verdict: Not Dominated! Path B is SALVAGED!</div>
+               </div>`,
+          he: `<div class="p-2 rounded bg-emerald-950/50 border border-emerald-500/50 text-xs font-mono text-emerald-200">
+                <div class="font-bold text-emerald-300 mb-1">✔ בדיקת Fallback מלאה ב-2D: האם (10, 3) ⪯ (8, 6)?</div>
+                <div>• ממד 1 (g₁): האם 10 ≤ 8? <span class="text-rose-400 font-bold">שקר</span> (8 טוב יותר מ-10!)</div>
+                <div>• ממד 2 (g₂): האם  3 ≤ 6? <span class="text-emerald-400 font-bold">אמת</span></div>
+                <div class="mt-1 font-bold text-white">פסק דין: אינו נשלט! מסלול B ניצל מגיזום שגוי!</div>
+               </div>`
+        },
+        openHeap: [],
+        maxG1: "10",
+        fs: [
+          { id: "B", g: "(8, 6)", tr: "Tr = 6 [NEW!]" },
+          { id: "A", g: "(10, 3)", tr: "Tr = 3" }
+        ],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "1. Truncated Check: Tr(A)=3 ≤ Tr(B)=6", he: "1. בדיקה מקוצצת: Tr(A)=3 ≤ Tr(B)=6" }, status: "warn", badge: "TR_ONLY" },
+          { label: { en: "2. Monotonicity Guard: 10 ≤ 8 Failed", he: "2. הגנת מונוטוניות: 10 ≤ 8 נכשל" }, status: "err", badge: "VIOLATED" },
+          { label: { en: "3. Full 2D Check: (10,3) ⋠ (8,6) → Path B Saved!", he: "3. בדיקה מלאה: (10,3) ⋠ (8,6) ← מסלול B ניצל!" }, status: "ok", badge: "SAVED ✔" }
+        ]
+      },
+
+      // ==================== ACT III: FULL WITNESS & THE RESIDUE SET R(s) ====================
+      {
+        act: { en: "ACT III: FAST-MVH & THE RESIDUE R(s)", he: "מערכה ג': FAST-MVH וקבוצת השארית R(s)" },
+        pill: { en: "8. Witness", he: "8. עד מלא" },
+        headline: {
+          en: "How FAST Avoids Unnecessary Fallbacks: Path C = (9, 6) & The Full Witness",
+          he: "כיצד FAST מונע Fallbacks מיותרים: מסלול C = (9, 6) ומנגנון ה-Full Witness"
+        },
+        takeaway: {
+          en: "B=(8,6) is a FULL WITNESS for C=(9,6) → Pruned in O(1) without Fallback!",
+          he: "B=(8,6) הוא עד מלא (Full Witness) עבור C=(9,6) ← נגזם מיד ללא Fallback!"
+        },
+        explanation: {
+          en: "Now suppose Path C arrives at state s with g(C) = (9, 6). Notice that B = (8, 6) dominates C in ALL dimensions (8 ≤ 9 and 6 ≤ 6). How does Maya's baseline handle C? Maya sees A's Tr=3 ≤ 6, checks only max g₁(s) = 10 ≤ 9 (FALSE!), and triggers a wasteful Fallback scan! How does FAST handle C? FAST checks F(s) for a FULL WITNESS (a point in F(s) with p₂ ≤ g₂ AND p₁ ≤ g₁). Point B (8, 6) has 6 ≤ 6 AND 8 ≤ 9! So FAST returns Witness::FULL and prunes C immediately without any fallback!",
+          he: "כעת נניח שמסלול C מגיע לצומת s עם g(C) = (9, 6). שימו לב ש-B = (8, 6) שולט על C בכל הממדים (8 ≤ 9 וגם 6 ≤ 6). מה עושה הבייסליין של מאיה? מאיה רואה ש-Tr(A)=3 ≤ 6, בודקת רק אם max g₁(s) = 10 ≤ 9 (שקר!), ומפעילה סריקת Fallback מיותרת! מה עושה FAST? אלגוריתם FAST מחפש ב-F(s) 'עד מלא' (Full Witness: נקודה ב-F(s) שמקיימת גם p₂ ≤ g₂ וגם p₁ ≤ g₁). נקודה B (8, 6) מקיימת 6 ≤ 6 וגם 8 ≤ 9! לכן FAST מחזיר Witness::FULL וגוזם את C מיד ב-O(1) בלי שום Fallback!"
+        },
+        geomNote: {
+          en: "Point C (9,6) sits directly inside B (8,6)'s green 2D dominance cone! B is an active Full Witness in F(s).",
+          he: "נקודה C (9,6) יושבת ממש בתוך חרוט השליטה הירוק של B (8,6)! הנקודה B היא עד מלא פעיל בתוך F(s)."
+        },
+        graphState: { activeNodes: [4], activeEdges: ["3-4"], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "A", g: [10, 3], color: "#38bdf8", label: "A (10,3) in F(s)" },
+            { id: "B", g: [8, 6], color: "#4ade80", label: "B (8,6) FULL WITNESS" }
+          ],
+          candidate: { id: "C", g: [9, 6], color: "#f43f5e", label: "C (9,6) — Dominated by B!" },
+          showTrStrip: false, showTrueCone: true, showResidueZone: false
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-indigo-950/50 border border-indigo-500/50 text-xs font-mono space-y-1">
+                <div class="font-bold text-indigo-300">Maya Baseline vs. FAST on Candidate C = (9, 6):</div>
+                <div class="text-rose-300">• <strong>Maya:</strong> Checks max g₁ (10) ≤ 9 (False) ⟹ Triggers wasteful Fallback!</div>
+                <div class="text-emerald-300">• <strong>FAST:</strong> Finds B=(8,6) in F(s) with 8≤9 &amp; 6≤6 ⟹ <strong>Witness::FULL (No Fallback!)</strong></div>
+               </div>`,
+          he: `<div class="p-2 rounded bg-indigo-950/50 border border-indigo-500/50 text-xs font-mono space-y-1">
+                <div class="font-bold text-indigo-300">הבייסליין של מאיה לעומת FAST על מועמד C = (9, 6):</div>
+                <div class="text-rose-300">• <strong>מאיה:</strong> בודקת max g₁ (10) ≤ 9 (שקר) ⟹ מפעילה Fallback מיותר!</div>
+                <div class="text-emerald-300">• <strong>FAST:</strong> מוצא את B=(8,6) ב-F(s) עם 8≤9 ו-6≤6 ⟹ <strong>Witness::FULL (ללא Fallback!)</strong></div>
+               </div>`
+        },
+        openHeap: [
+          { name: "Path C @ s [PRUNED!]", g: "(9, 6)", h: "h²=(6, 2)", f: "(15, 8)", key: 15, color: "rose", badge: "KILLED BY WITNESS B" }
+        ],
+        maxG1: "10",
+        fs: [
+          { id: "B", g: "(8, 6)", tr: "Tr=6 (8≤9 ✔ FULL)" },
+          { id: "A", g: "(10, 3)", tr: "Tr=3 (10>9)" }
+        ],
+        rs: [],
+        trash: [],
+        checklist: [
+          { label: { en: "1. Query F(s) for C=(9,6): A=(10,3) gives TR_ONLY (10 > 9)", he: "1. תשאול F(s) עבור C=(9,6): נקודה A=(10,3) נותנת רק קיצוץ (10 > 9)" }, status: "warn", badge: "TR_ONLY" },
+          { label: { en: "2. Inspect B=(8,6) in F(s): 6 ≤ 6 AND 8 ≤ 9 → FULL WITNESS!", he: "2. בדיקת B=(8,6) ב-F(s): מתקיים 6 ≤ 6 וגם 8 ≤ 9 ← עד מלא!" }, status: "ok", badge: "FULL WITNESS!" },
+          { label: { en: "3. Prune C immediately in O(1) — Bypass Fallback completely!", he: "3. גזום את C מיד ב-O(1) — עוקף לגמרי את ה-Fallback!" }, status: "ok", badge: "BYPASSED ✔" }
+        ]
+      },
+
+      // ==================== STEP 9: NORMAL EVICTION (REDUNDANT HISTORY) ====================
+      {
+        act: { en: "ACT III: FAST-MVH & THE RESIDUE R(s)", he: "מערכה ג': FAST-MVH וקבוצת השארית R(s)" },
+        pill: { en: "9. Trash Evict", he: "9. הדחה לפח" },
+        headline: {
+          en: "Why G_cl(s) is Wrong (Part 1): Eviction with b₁ ≤ p₁ is 100% Redundant!",
+          he: "מדוע G_cl(s) שגוי (חלק 1): הדחה עם b₁ ≤ p₁ היא מיותרת ב-100%!"
+        },
+        takeaway: {
+          en: "New Path E=(7, 5) evicts B=(8, 6) with 7 ≤ 8 → B is thrown in the trash!",
+          he: "מסלול חדש E=(7, 5) מדיח את B=(8, 6) עם 7 ≤ 8 ← B נזרק לפח הזבל!"
+        },
+        explanation: {
+          en: "In Maya's paper, every expanded path is kept forever in G_cl(s). Let's see why 70%–90% of G_cl(s) is useless junk! Suppose Path E arrives and expands at state s with g(E) = (7, 5). In the projected frontier F(s), E's time is 5 ≤ 6, so E EVICTS B = (8, 6) from F(s). Now ask: Could we EVER need B = (8, 6) in the future for a fallback check? NO! Because E = (7, 5) has 7 ≤ 8 AND 5 ≤ 6, meaning E dominates B in ALL dimensions! E's dominance cone completely swallows B's cone. Since E is live in F(s), B can NEVER dominate anything that E doesn't already catch! So FAST discards B immediately!",
+          he: "במאמר של מאיה, כל מסלול שהורחב נשמר לנצח ב-G_cl(s). בואו נראה מדוע 70%–90% מתוך G_cl(s) הם זבל מיותר! נניח שמסלול E מגיע ומתרחב בצומת s עם g(E) = (7, 5). בחזית המקוצצת F(s), הזמן של E הוא 5 ≤ 6, ולכן E מדיח את B = (8, 6) מתוך F(s). כעת נשאל: האם אי-פעם נזדקק ל-B = (8, 6) בעתיד עבור בדיקת Fallback? לא! מפני של-E = (7, 5) יש גם 7 ≤ 8 וגם 5 ≤ 6, כלומר E שולט על B בכל הממדים! חרוט השליטה של E בולע לחלוטין את החרוט של B. מאחר ש-E חי בתוך F(s), הנקודה B לעולם לא תוכל לשלוט על משהו ש-E לא תופס בעצמו! לכן FAST זורק את B לפח מיד!"
+        },
+        geomNote: {
+          en: "Look at the plot: E (7,5) is down-and-left of B (8,6). E's green cone completely covers B! Keeping B is pointless.",
+          he: "הביטו בגרף: E (7,5) נמצאת משמאל ומתחת ל-B (8,6). החרוט הירוק של E מכסה לגמרי את B! שמירת B היא חסרת טעם."
+        },
+        graphState: { activeNodes: [4], activeEdges: [], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "A", g: [10, 3], color: "#38bdf8", label: "A (10,3) in F(s)" },
+            { id: "E", g: [7, 5], color: "#4ade80", label: "E (7,5) in F(s) [Swallows B!]" },
+            { id: "B", g: [8, 6], color: "#64748b", label: "B (8,6) [Discarded: 7 ≤ 8]", dashed: true }
+          ],
+          candidate: null, showTrStrip: false, showTrueCone: true, showResidueZone: false
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200">
+                <strong>Transitivity Rule (Why B is Dead Weight):</strong><br/>
+                Evictor <code class="text-emerald-300">b = E(7,5)</code> evicted <code class="text-slate-400">p = B(8,6)</code> because <code class="text-white">Tr(b)=5 ≤ Tr(p)=6</code>.<br/>
+                Since <code class="text-emerald-300 font-bold">b₁ (7) ≤ p₁ (8)</code>, we have <code class="text-emerald-300">b ⪯ p</code> in ALL dimensions! Any future path dominated by B is already dominated by E in F(s)!
+               </div>`,
+          he: `<div class="p-2 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200">
+                <strong>כלל הטרנזיטיביות (מדוע B הוא משקל מת):</strong><br/>
+                המדיח <code class="text-emerald-300">b = E(7,5)</code> הדיח את <code class="text-slate-400">p = B(8,6)</code> כי <code class="text-white">Tr(b)=5 ≤ Tr(p)=6</code>.<br/>
+                מאחר ש-<code class="text-emerald-300 font-bold">b₁ (7) ≤ p₁ (8)</code>, מתקיים <code class="text-emerald-300">b ⪯ p</code> בכל הממדים! כל מסלול עתידי שנשלט ע"י B כבר נשלט ע"י E שב-F(s)!
+               </div>`
+        },
+        openHeap: [],
+        maxG1: "10",
+        fs: [
+          { id: "E", g: "(7, 5)", tr: "Tr = 5 [ACTIVE]" },
+          { id: "A", g: "(10, 3)", tr: "Tr = 3 [ACTIVE]" }
+        ],
+        rs: [],
+        trash: ["B = (8, 6)  [Evicted by E=(7,5) with b₁=7 ≤ p₁=8 → Discarded!]"],
+        checklist: [
+          { label: { en: "Path E=(7,5) expands at s and evicts B=(8,6) in projection (5 ≤ 6)", he: "מסלול E=(7,5) מתרחב ב-s ומדיח את B=(8,6) בהיטל (5 ≤ 6)" }, status: "ok", badge: "EVICT B" },
+          { label: { en: "Test Residue Condition: Is p₁ < b₁? (Is 8 < 7?) → FALSE!", he: "בדיקת תנאי השארית: האם p₁ < b₁? (האם 8 < 7?) ← שקר!" }, status: "ok", badge: "REDUNDANT" },
+          { label: { en: "Drop B=(8,6) from memory immediately! R(s) stays empty!", he: "זרוק את B=(8,6) מהזיכרון מיד! קבוצת R(s) נשארת ריקה!" }, status: "ok", badge: "FREED 🗑️" }
+        ]
+      },
+
+      // ==================== STEP 10: BIRTH OF RESIDUE SET R(s) ====================
+      {
+        act: { en: "ACT III: FAST-MVH & THE RESIDUE R(s)", he: "מערכה ג': FAST-MVH וקבוצת השארית R(s)" },
+        pill: { en: "10. Residue R(s)", he: "10. שארית R(s)" },
+        headline: {
+          en: "Why G_cl(s) is Wrong (Part 2): Eviction with p₁ < b₁ Creates the Residue Set R(s)!",
+          he: "מדוע G_cl(s) שגוי (חלק 2): הדחה עם p₁ < b₁ יוצרת את קבוצת השארית R(s)!"
+        },
+        takeaway: {
+          en: "Path D=(12, 2) evicts A=(10, 3) in Tr (2 ≤ 3), but p₁(10) < b₁(12) → A moves to R(s)!",
+          he: "מסלול D=(12, 2) מדיח את A=(10, 3) ב-Tr (2 ≤ 3), אך p₁(10) < b₁(12) ← A עובר ל-R(s)!"
+        },
+        explanation: {
+          en: "Now watch the magic! Suppose Path D arrives and expands with g(D) = (12, 2). In the projected frontier F(s), D has Tr(D) = 2 ≤ 3 = Tr(A). Because F(s) only keeps non-dominated Tr values, D EVICTS A = (10, 3) from F(s)! WAIT: Does D = (12, 2) dominate A = (10, 3) in full 2D? NO! Because A has a BETTER g₁: p₁(A) = 10 < 12 = b₁(D)! Look at the purple region on the 2D plot (10 ≤ g₁ < 12, g₂ ≥ 3): A dominates that region, and D=(12,2) does NOT! Therefore, A = (10, 3) is saved into the Sufficient Residue Set R(s)!",
+          he: "כעת צפו בקסם! נניח שמסלול D מגיע ומתרחב עם g(D) = (12, 2). בחזית המקוצצת F(s), ל-D יש Tr(D) = 2 ≤ 3 = Tr(A). מאחר ש-F(s) שומרת רק ערכי Tr שאינם נשלטים, D מדיח את A = (10, 3) מתוך F(s)! רגע: האם D = (12, 2) שולט על A = (10, 3) בכל הממדים? לא! כי ל-A יש g₁ טוב יותר: p₁(A) = 10 < 12 = b₁(D)! הביטו באזור הסגול בגרף (10 ≤ g₁ < 12, g₂ ≥ 3): נקודה A שולטת על האזור הזה, ואילו D=(12,2) לא מכסה אותו! לכן, ורק לכן, A = (10, 3) נשמרת בתוך קבוצת השארית R(s)!"
+        },
+        geomNote: {
+          en: "The Purple Region (10 ≤ g₁ < 12, g₂ ≥ 3) is the ONLY reason fallback exists: A=(10,3) was evicted from F(s) by D=(12,2), leaving an uncovered pocket!",
+          he: "האזור הסגול (10 ≤ g₁ < 12, g₂ ≥ 3) הוא הסיבה היחידה לקיום ה-Fallback: נקודה A=(10,3) הודחה מ-F(s) ע\"י D=(12,2), והשאירה כיס לא מכוסה!"
+        },
+        graphState: { activeNodes: [4], activeEdges: [], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "E", g: [7, 5], color: "#4ade80", label: "E (7,5) in F(s)" },
+            { id: "D", g: [12, 2], color: "#4ade80", label: "D (12,2) in F(s) [Evicted A]" },
+            { id: "A", g: [10, 3], color: "#c084fc", label: "A (10,3) in Residue R(s)!" }
+          ],
+          candidate: null, showTrStrip: false, showTrueCone: true, showResidueZone: true
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-purple-950/50 border border-purple-500/50 text-xs text-purple-200">
+                <strong>The Sufficient Residue Theorem:</strong><br/>
+                <code class="text-white font-bold">R(s) = { p evicted from F(s) by b  |  p₁ &lt; b₁ }</code><br/>
+                Only points evicted by a worse-g₁ path leave an uncovered dominance pocket! Everything else is discarded.
+               </div>`,
+          he: `<div class="p-2 rounded bg-purple-950/50 border border-purple-500/50 text-xs text-purple-200">
+                <strong>משפט השארית המספקת (Sufficient Residue Theorem):</strong><br/>
+                <code class="text-white font-bold">R(s) = { p שהודח מ-F(s) ע"י b  |  p₁ &lt; b₁ }</code><br/>
+                רק נקודות שהודחו ע"י מסלול עם g₁ גרוע יותר משאירות כיס שליטה לא מכוסה! כל השאר נזרק לפח.
+               </div>`
+        },
+        openHeap: [],
+        maxG1: "12",
+        fs: [
+          { id: "E", g: "(7, 5)", tr: "Tr = 5 [ACTIVE]" },
+          { id: "D", g: "(12, 2)", tr: "Tr = 2 [ACTIVE]" }
+        ],
+        rs: [
+          { id: "A", g: "(10, 3)", reason: "Evicted by D(12,2): 10 < 12" }
+        ],
+        trash: ["B = (8, 6)  [Discarded: 8 ≥ 7]"],
+        checklist: [
+          { label: { en: "Path D=(12,2) expands at s and evicts A=(10,3) from F(s) (2 ≤ 3)", he: "מסלול D=(12,2) מתרחב ב-s ומדיח את A=(10,3) מ-F(s) (2 ≤ 3)" }, status: "warn", badge: "EVICT A" },
+          { label: { en: "Test Residue Condition: Is p₁(A) < b₁(D)? (Is 10 < 12?) → TRUE!", he: "בדיקת תנאי השארית: האם p₁(A) < b₁(D)? (האם 10 < 12?) ← אמת!" }, status: "warn", badge: "10 < 12 ✔" },
+          { label: { en: "Move A=(10,3) into Residue R(s)! (Only 1 point in R(s) instead of 4 in G_cl!)", he: "העבר את A=(10,3) לשארית R(s)! (רק נקודה 1 ב-R(s) במקום 4 ב-G_cl!)" }, status: "ok", badge: "SAVED IN R(s)" }
+        ]
+      },
+
+      // ==================== STEP 11: QUERYING R(s) ON FALLBACK ====================
+      {
+        act: { en: "ACT III: FAST-MVH & THE RESIDUE R(s)", he: "מערכה ג': FAST-MVH וקבוצת השארית R(s)" },
+        pill: { en: "11. Query R(s)", he: "11. תשאול R(s)" },
+        headline: {
+          en: "Residue R(s) in Action: Candidate Q = (11, 4) Lands in the Purple Pocket!",
+          he: "קבוצת השארית R(s) בפעולה: מועמד Q = (11, 4) נוחת בתוך הכיס הסגול!"
+        },
+        takeaway: {
+          en: "F(s) gives TR_ONLY (D has 12 > 11) → Fallback checks ONLY R(s)={(10,3)} → Dominated!",
+          he: "F(s) מחזירה TR_ONLY (ל-D יש 12 > 11) ← ה-Fallback בודק רק את R(s)={(10,3)} ← נשלט!"
+        },
+        explanation: {
+          en: "Now suppose Candidate Q = (11, 4) arrives at state s. 1) First, we check active F(s) = {E(7,5), D(12,2)}: E fails in Tr (5 > 4). D succeeds in Tr (2 ≤ 4), but D₁ = 12 > 11 = Q₁! So F(s) has NO full witness (returns TR_ONLY). 2) Fallback is triggered! Instead of scanning all 4 historical paths in G_cl(s), FAST checks ONLY the Residue Set R(s) = { A(10, 3) }! Does A(10, 3) ⪯ Q(11, 4)? 10 ≤ 11 AND 3 ≤ 4 → TRUE! Q is pruned in a single check!",
+          he: "כעת נניח שמועמד Q = (11, 4) מגיע לצומת s. 1) תחילה בודקים את החזית הפעילה F(s) = {E(7,5), D(12,2)}: נקודה E נכשלת ב-Tr (5 > 4). נקודה D מצליחה ב-Tr (2 ≤ 4), אבל D₁ = 12 > 11 = Q₁! לכן אין ב-F(s) עד מלא (מוחזר TR_ONLY). 2) מופעל Fallback! במקום לסרוק את כל 4 המסלולים ההיסטוריים ב-G_cl(s), אלגוריתם FAST בודק אך ורק את קבוצת השארית R(s) = { A(10, 3) }! האם A(10, 3) ⪯ Q(11, 4)? 10 ≤ 11 וגם 3 ≤ 4 ← אמת! המועמד Q נגזם בבדיקה בודדת!"
+        },
+        geomNote: {
+          en: "Q (11,4) lands right inside the purple Residue zone! D(12,2) is to its right, E(7,5) is above it, so ONLY A(10,3) in R(s) catches it!",
+          he: "המועמד Q (11,4) נוחת בדיוק בתוך האזור הסגול של השארית! D(12,2) מימינו, E(7,5) מעליו, ולכן רק A(10,3) שב-R(s) תופסת אותו!"
+        },
+        graphState: { activeNodes: [4], activeEdges: [], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "E", g: [7, 5], color: "#4ade80", label: "E (7,5) in F(s)" },
+            { id: "D", g: [12, 2], color: "#4ade80", label: "D (12,2) in F(s)" },
+            { id: "A", g: [10, 3], color: "#c084fc", label: "A (10,3) in R(s) [CATCHES Q!]" }
+          ],
+          candidate: { id: "Q", g: [11, 4], color: "#f43f5e", label: "Candidate Q (11,4) in Purple Pocket!" },
+          showTrStrip: false, showTrueCone: true, showResidueZone: true
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-purple-950/50 border border-purple-500/50 text-xs font-mono space-y-1">
+                <div class="font-bold text-purple-300">Fallback Query for Candidate Q = (11, 4):</div>
+                <div>1. Check F(s): E(7,5) has 5 &gt; 4; D(12,2) has 2 ≤ 4 but 12 &gt; 11 ⟹ <span class="text-amber-300">TR_ONLY</span></div>
+                <div>2. Check R(s): A(10,3) has <span class="text-emerald-300 font-bold">10 ≤ 11 AND 3 ≤ 4 ⟹ DOMINATED!</span></div>
+               </div>`,
+          he: `<div class="p-2 rounded bg-purple-950/50 border border-purple-500/50 text-xs font-mono space-y-1">
+                <div class="font-bold text-purple-300">שאילתת Fallback עבור מועמד Q = (11, 4):</div>
+                <div>1. בדיקת F(s): ל-E(7,5) יש 5 &gt; 4; ל-D(12,2) יש 2 ≤ 4 אך 12 &gt; 11 ⟹ <span class="text-amber-300">TR_ONLY</span></div>
+                <div>2. בדיקת R(s): ל-A(10,3) יש <span class="text-emerald-300 font-bold">10 ≤ 11 וגם 3 ≤ 4 ⟹ נשלט ונגזם!</span></div>
+               </div>`
+        },
+        openHeap: [
+          { name: "Candidate Q @ s [PRUNED!]", g: "(11, 4)", h: "h²=(6, 2)", f: "(17, 6)", key: 17, color: "rose", badge: "CAUGHT BY R(s)" }
+        ],
+        maxG1: "12",
+        fs: [
+          { id: "E", g: "(7, 5)", tr: "Tr=5 (5 > 4)" },
+          { id: "D", g: "(12, 2)", tr: "Tr=2 (12 > 11 TR_ONLY)" }
+        ],
+        rs: [
+          { id: "A", g: "(10, 3)", reason: "10 ≤ 11 & 3 ≤ 4 ✔ CATCHES Q!" }
+        ],
+        trash: ["B = (8, 6)  [Discarded]"],
+        checklist: [
+          { label: { en: "1. Query F(s) for Q=(11,4): D=(12,2) gives TR_ONLY (12 > 11)", he: "1. תשאול F(s) עבור Q=(11,4): נקודה D=(12,2) מחזירה TR_ONLY (12 > 11)" }, status: "warn", badge: "TR_ONLY" },
+          { label: { en: "2. Query Residue R(s): Check A=(10,3) ≤ (11,4)", he: "2. תשאול השארית R(s): בדוק האם A=(10,3) ≤ (11,4)" }, status: "ok", badge: "10≤11 & 3≤4" },
+          { label: { en: "3. Prune Q! Checked only 1 point in R(s) instead of all G_cl(s)!", he: "3. גזום את Q! נבדקה נקודה אחת בלבד ב-R(s) במקום כל G_cl(s)!" }, status: "ok", badge: "PRUNED ✔" }
+        ]
+      },
+
+      // ==================== STEP 12: GRAND SUMMARY ====================
+      {
+        act: { en: "ACT III: GRAND SUMMARY", he: "מערכה ג': סיכום כולל" },
+        pill: { en: "12. Summary", he: "12. סיכום" },
+        headline: {
+          en: "Summary: Maya's Baseline vs. Lean FAST-MVH (without B.S.) vs. Bentley–Saxe",
+          he: "סיכום: הבייסליין של מאיה מול Lean FAST-MVH (ללא B.S.) ומול Bentley–Saxe"
+        },
+        takeaway: {
+          en: "10× to 340× Speedup from 5 Core Pillars; Bentley–Saxe adds ~1.08×–1.2× on R(s)",
+          he: "האצה של פי 10 עד 340 בזכות 5 עמודי תווך; עץ Bentley–Saxe מוסיף ~1.08×–1.2× על R(s)"
+        },
+        explanation: {
+          en: "Now the entire picture is crystal clear: (1) Why Fallback happens ONLY in MVH: Goal T refutes h¹ for a low-g₁ path, forcing it onto h² and inflating its f₁ so it pops AFTER a higher-g₁ path. (2) Why G_cl(s) is wrong: Active points are already in F(s), and points evicted with b₁ ≤ p₁ are completely shadowed. Only evicted points with p₁ < b₁ (the Residue Set R(s)) can ever answer a fallback! (3) Why FAST without Bentley–Saxe is already 10×–340× faster than Maya: Goal K-d Tree T + Witness Cache t*, Local-First Ordering, Adaptive K-d Tree F(s), Full-Witness Check, and scanning the tiny Residue R(s) (which is 70%–90% smaller than G_cl).",
+          he: "כעת התמונה המלאה ברורה לחלוטין: (1) מדוע Fallback קורה רק ב-MVH: חזית היעד T פוסלת את h¹ עבור מסלול עם g₁ נמוך, מאלצת אותו לעבור ל-h² ומנפחת את ה-f₁ שלו כך שהוא נשלף אחרי מסלול עם g₁ גבוה יותר. (2) מדוע G_cl(s) שגוי: נקודות פעילות כבר נמצאות ב-F(s), ונקודות שהודחו עם b₁ ≤ p₁ מכוסות לחלוטין. רק נקודות שהודחו עם p₁ < b₁ (קבוצת השארית R(s)) יכולות אי-פעם להכריע Fallback! (3) מדוע FAST ללא Bentley–Saxe כבר מהיר פי 10–340 ממאיה: עץ K-d על היעד T + מטמון עד t*, בדיקה מקומית תחילה (Local-First), עץ K-d אדפטיבי על F(s), בדיקת עד מלא (Full Witness), וסריקת השארית הקומפקטית R(s) שקטנה ב-70%–90% מ-G_cl."
+        },
+        geomNote: {
+          en: "Because F(s) Full-Witness + Residue R(s) shrinks fallback work by >90%, R(s) is tiny enough that Bentley–Saxe K-d forest is just an optional 1.08× bonus!",
+          he: "מאחר שעד מלא ב-F(s) + השארית R(s) מכווצים את עבודת ה-Fallback במעל 90%, הקבוצה R(s) כה קטנה שיער Bentley–Saxe הוא רק בונוס של 1.08×!"
+        },
+        graphState: { activeNodes: [1, 2, 3, 4, 5, 6], activeEdges: ["1-6", "6-5", "1-2", "2-4", "1-3", "3-4", "4-5"], showA: true, showB: true, showGoal: true },
+        plotState: {
+          points: [
+            { id: "E", g: [7, 5], color: "#4ade80", label: "E (7,5) [Active F(s)]" },
+            { id: "D", g: [12, 2], color: "#4ade80", label: "D (12,2) [Active F(s)]" },
+            { id: "A", g: [10, 3], color: "#c084fc", label: "A (10,3) [Residue R(s)]" }
+          ],
+          candidate: null, showTrStrip: false, showTrueCone: true, showResidueZone: true
+        },
+        chooseH: {
+          en: `<div class="p-2 rounded bg-emerald-950/40 border border-emerald-500/40 text-xs space-y-1">
+                <div class="font-bold text-emerald-300">5 Pillars of FAST (Without Bentley–Saxe) vs. Maya:</div>
+                <div>1. <strong>Goal KDT T + Witness Cache t*</strong> in ChooseH (up to 24.1× speedup)</div>
+                <div>2. <strong>Local-First Ordering</strong>: Kill dead paths before ChooseH (up to 2.8× speedup)</div>
+                <div>3. <strong>Adaptive KDT on F(s)</strong>: O(log N) projected checks (up to 7.7× speedup)</div>
+                <div>4. <strong>Full-Witness in F(s)</strong>: Prune when p₁ ≤ g₁ without fallback</div>
+                <div>5. <strong>Sufficient Residue R(s)</strong>: Drop 70–90% of G_cl(s) where b₁ ≤ p₁</div>
+               </div>`,
+          he: `<div class="p-2 rounded bg-emerald-950/40 border border-emerald-500/40 text-xs space-y-1">
+                <div class="font-bold text-emerald-300">5 עמודי התווך של FAST (ללא Bentley–Saxe) מול מאיה:</div>
+                <div>1. <strong>עץ K-d על היעד T + מטמון עד t*</strong> ב-ChooseH (האצה של עד פי 24.1)</div>
+                <div>2. <strong>סידור Local-First</strong>: גיזום מקומי לפני ChooseH (האצה של עד פי 2.8)</div>
+                <div>3. <strong>עץ K-d אדפטיבי על F(s)</strong>: בדיקת היטל ב-O(log N) (האצה של עד פי 7.7)</div>
+                <div>4. <strong>עד מלא (Full Witness) ב-F(s)</strong>: גיזום כש-p₁ ≤ g₁ ללא Fallback</div>
+                <div>5. <strong>קבוצת השארית R(s)</strong>: זריקת 70–90% מ-G_cl(s) שבהם b₁ ≤ p₁</div>
+               </div>`
+        },
+        openHeap: [],
+        maxG1: "12",
+        fs: [
+          { id: "E", g: "(7, 5)", tr: "Active in F(s)" },
+          { id: "D", g: "(12, 2)", tr: "Active in F(s)" }
+        ],
+        rs: [
+          { id: "A", g: "(10, 3)", reason: "Sufficient Residue R(s)" }
+        ],
+        trash: ["B = (8, 6)  [Freed — 70%–90% of G_cl is freed like B!]"],
+        checklist: [
+          { label: { en: "Breakdown Theorem: Priority inflation in MVH breaks g₁-monotonicity", he: "משפט השבירה: ניפוח קדימות ב-MVH שובר מונוטוניות ב-g₁" }, status: "ok", badge: "PROVED" },
+          { label: { en: "Sufficient Residue Theorem: R(s) = {p | p₁ < b₁} replaces G_cl(s)", he: "משפט השארית המספקת: R(s) = {p | p₁ < b₁} מחליפה את G_cl(s)" }, status: "ok", badge: "PROVED" },
+          { label: { en: "Lean FAST-MVH achieves 10×–340× speedup with 100% bit-identical Pareto fronts", he: "אלגוריתם Lean FAST-MVH משיג האצה של פי 10–340 עם חזית פארטו זהה" }, status: "ok", badge: "COMPLETE" }
+        ]
+      }
+    ];
+
+    // ==================== RENDER GRAPH SVG ====================
+    function renderGraph(gs) {
+      const svg = document.getElementById('graphSvg');
+      const isActiveNode = (id) => gs.activeNodes.includes(id);
+      const isActiveEdge = (id) => gs.activeEdges.includes(id);
+
+      const nodes = [
+        { id: 1, x: 65,  y: 115, label: "Start 1", sub: "g=(0,0)" },
+        { id: 6, x: 215, y: 42,  label: "Node u₃", sub: "g=(1,1)" },
+        { id: 2, x: 215, y: 115, label: "Node u₁", sub: "g=(2,1)" },
+        { id: 3, x: 215, y: 188, label: "Node u₂", sub: "g=(2,2)" },
+        { id: 4, x: 395, y: 150, label: "State s", sub: "Target of Trace" },
+        { id: 5, x: 585, y: 80,  label: "Goal",    sub: "T = {12}" }
+      ];
+
+      const edges = [
+        { id: "1-6", x1: 65, y1: 115, x2: 215, y2: 42,  cost: "(1, 1)", color: "#f472b6" },
+        { id: "6-5", x1: 215, y1: 42, x2: 585, y2: 80,  cost: "(9, 11) ➔ t=(10,12)", color: "#f472b6" },
+        { id: "1-2", x1: 65, y1: 115, x2: 215, y2: 115, cost: "(2, 1)", color: "#38bdf8" },
+        { id: "2-4", x1: 215, y1: 115, x2: 395, y2: 150, cost: "+(8, 2) ➔ A=(10,3)", color: "#38bdf8" },
+        { id: "1-3", x1: 65, y1: 115, x2: 215, y2: 188, cost: "(2, 2)", color: "#fb923c" },
+        { id: "3-4", x1: 215, y1: 188, x2: 395, y2: 150, cost: "+(6, 4) ➔ B=(8,6)", color: "#fb923c" },
+        { id: "4-5", x1: 395, y1: 150, x2: 585, y2: 80,  cost: "H(s): h¹=(2,8), h²=(6,2)", color: "#a78bfa", dashed: true }
+      ];
+
+      let html = `
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+          </marker>
+          <marker id="arrowAct" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#facc15" />
+          </marker>
+        </defs>
+      `;
+
+      // Draw edges
+      for (const e of edges) {
+        const act = isActiveEdge(e.id);
+        const stroke = act ? "#facc15" : e.color;
+        const width = act ? 3.2 : 1.8;
+        const opacity = act ? 1.0 : 0.55;
+        const dash = e.dashed ? `stroke-dasharray="5,4"` : "";
+        const mx = (e.x1 + e.x2) / 2;
+        const my = (e.y1 + e.y2) / 2 - 7;
+
+        html += `
+          <line x1="${e.x1}" y1="${e.y1}" x2="${e.x2}" y2="${e.y2}"
+                stroke="${stroke}" stroke-width="${width}" stroke-opacity="${opacity}" ${dash}
+                marker-end="url(#${act ? 'arrowAct' : 'arrow'})" />
+          <rect x="${mx - 58}" y="${my - 11}" width="116" height="16" rx="4" fill="#0f172a" fill-opacity="0.88" stroke="${stroke}" stroke-width="0.7" stroke-opacity="${opacity}" />
+          <text x="${mx}" y="${my + 1}" text-anchor="middle" fill="${act ? '#fef08a' : '#cbd5e1'}" font-size="9.5" font-family="monospace" font-weight="${act ? 'bold' : 'normal'}">${e.cost}</text>
+        `;
+      }
+
+      // Draw H(s) Callout Card near State s
+      html += `
+        <rect x="442" y="138" width="225" height="82" rx="8" fill="#1e1b4b" fill-opacity="0.75" stroke="#6366f1" stroke-width="1.2" />
+        <text x="452" y="154" fill="#a5b4fc" font-size="10.5" font-weight="bold">MVH Set H(s) (Sorted by h₁):</text>
+        <text x="452" y="172" fill="#38bdf8" font-size="10.5" font-family="monospace">h¹ = (2, 8)  [1st: Cheap h₁=2, Slow h₂=8]</text>
+        <text x="452" y="190" fill="#fb923c" font-size="10.5" font-family="monospace">h² = (6, 2)  [2nd: Pricey h₁=6, Fast h₂=2]</text>
+        <text x="452" y="209" fill="#f472b6" font-size="10" font-family="monospace">Goal t = (10,12) ⟹ T = { Tr(t) = 12 }</text>
+      `;
+
+      // Draw nodes
+      for (const n of nodes) {
+        const act = isActiveNode(n.id);
+        const fill = n.id === 4 ? "#1e1b4b" : (n.id === 5 ? "#500724" : "#1e293b");
+        const stroke = act ? "#facc15" : (n.id === 4 ? "#818cf8" : (n.id === 5 ? "#f472b6" : "#64748b"));
+        const sw = act ? 3 : 2;
+
+        if (act) {
+          html += `<circle cx="${n.x}" cy="${n.y}" r="22" fill="none" stroke="#facc15" stroke-width="2" class="pulse-circle" />`;
+        }
+        html += `
+          <circle cx="${n.x}" cy="${n.y}" r="21" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />
+          <text x="${n.x}" y="${n.y - 2}" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="bold">${n.label}</text>
+          <text x="${n.x}" y="${n.y + 10}" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">${n.sub}</text>
+        `;
+      }
+
+      svg.innerHTML = html;
+    }
+
+    // ==================== RENDER 2D COST-SPACE PLOT SVG ====================
+    function renderParetoPlot(ps) {
+      const svg = document.getElementById('paretoSvg');
+      const padL = 48, padR = 24, padT = 22, padB = 38;
+      const W = 460, H = 270;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      // Axes ranges: g1 in [5, 14], g2 in [0, 8]
+      const minG1 = 5, maxG1 = 14;
+      const minG2 = 0, maxG2 = 8;
+
+      const toX = (g1) => padL + ((g1 - minG1) / (maxG1 - minG1)) * plotW;
+      const toY = (g2) => padT + plotH - ((g2 - minG2) / (maxG2 - minG2)) * plotH;
+
+      let html = ``;
+
+      // Grid lines
+      for (let g1 = 6; g1 <= 14; g1 += 1) {
+        const x = toX(g1);
+        html += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="#1e293b" stroke-width="1" />`;
+        html += `<text x="${x}" y="${padT + plotH + 14}" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="monospace">${g1}</text>`;
+      }
+      for (let g2 = 0; g2 <= 8; g2 += 1) {
+        const y = toY(g2);
+        html += `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#1e293b" stroke-width="1" />`;
+        html += `<text x="${padL - 8}" y="${y + 3}" text-anchor="end" fill="#64748b" font-size="9.5" font-family="monospace">${g2}</text>`;
+      }
+
+      // 1. False Tr Strip (g2 >= 3 for g1 < 10)
+      if (ps.showTrStrip) {
+        const xLeft = toX(5);
+        const xRight = toX(10);
+        const yBottom = toY(3);
+        const yTop = toY(8);
+        html += `
+          <rect x="${xLeft}" y="${yTop}" width="${xRight - xLeft}" height="${yBottom - yTop}"
+                fill="#f43f5e" fill-opacity="0.18" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="5,4" />
+          <text x="${(xLeft + xRight) / 2}" y="${yTop + 16}" text-anchor="middle" fill="#fda4af" font-size="9.5" font-weight="bold">
+            FALSE Tr DOMINANCE TRAP (g₂ ≥ 3, but g₁ &lt; 10!)
+          </text>
+        `;
+      }
+
+      // 2. True 2D Dominance Cones for active points in F(s)
+      if (ps.showTrueCone) {
+        for (const pt of ps.points) {
+          if (pt.dashed || pt.id === "A" && ps.showResidueZone) continue;
+          const x1 = toX(pt.g[0]);
+          const x2 = toX(14);
+          const y1 = toY(8);
+          const y2 = toY(pt.g[1]);
+          html += `
+            <rect x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}"
+                  fill="#10b981" fill-opacity="0.15" stroke="#10b981" stroke-width="1.2" />
+          `;
+        }
+        // Label true cone
+        if (ps.points.length > 0) {
+          html += `
+            <text x="${toX(12.2)}" y="${toY(7.3)}" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="bold">
+              True 2D Dominated Cone
+            </text>
+          `;
+        }
+      }
+
+      // 3. Purple Residue R(s) Uncovered Pocket (10 <= g1 < 12, g2 >= 3)
+      if (ps.showResidueZone) {
+        const x1 = toX(10);
+        const x2 = toX(12);
+        const yTop = toY(8);
+        const yBot = toY(3);
+        html += `
+          <rect x="${x1}" y="${yTop}" width="${x2 - x1}" height="${yBot - yTop}"
+                fill="#a855f7" fill-opacity="0.28" stroke="#c084fc" stroke-width="2" stroke-dasharray="4,3" />
+          <text x="${(x1 + x2) / 2}" y="${toY(4.8)}" text-anchor="middle" fill="#e9d5ff" font-size="9" font-weight="bold">
+            R(s) Pocket
+          </text>
+          <text x="${(x1 + x2) / 2}" y="${toY(4.2)}" text-anchor="middle" fill="#e9d5ff" font-size="8.5" font-family="monospace">
+            [10≤g₁&lt;12]
+          </text>
+        `;
+      }
+
+      // Axes lines & titles
+      html += `
+        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1.5" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1.5" />
+        <text x="${padL + plotW / 2}" y="${H - 6}" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-weight="bold">
+          Primary Objective g₁ (Price — Omitted in Tr) ➔
+        </text>
+        <text x="14" y="${padT + plotH / 2}" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-weight="bold" transform="rotate(-90 14 ${padT + plotH / 2})">
+          Truncated Objective Tr(g) = g₂ (Time) ➔
+        </text>
+      `;
+
+      // Draw plotted points
+      for (const pt of ps.points) {
+        const cx = toX(pt.g[0]);
+        const cy = toY(pt.g[1]);
+        const dash = pt.dashed ? `stroke-dasharray="3,2"` : "";
+        html += `
+          <circle cx="${cx}" cy="${cy}" r="6.5" fill="${pt.color}" stroke="#0f172a" stroke-width="2" ${dash} />
+          <rect x="${cx - 56}" y="${cy - 24}" width="112" height="15" rx="4" fill="#0f172a" fill-opacity="0.9" stroke="${pt.color}" stroke-width="0.8" />
+          <text x="${cx}" y="${cy - 13.5}" text-anchor="middle" fill="${pt.color}" font-size="9" font-weight="bold" font-family="monospace">${pt.label}</text>
+        `;
+      }
+
+      // Draw candidate point (pulsing)
+      if (ps.candidate) {
+        const cx = toX(ps.candidate.g[0]);
+        const cy = toY(ps.candidate.g[1]);
+        html += `
+          <circle cx="${cx}" cy="${cy}" r="14" fill="none" stroke="${ps.candidate.color}" stroke-width="2" class="pulse-circle" />
+          <circle cx="${cx}" cy="${cy}" r="7.5" fill="${ps.candidate.color}" stroke="#ffffff" stroke-width="2" />
+          <rect x="${cx - 78}" y="${cy + 10}" width="156" height="16" rx="4" fill="#0f172a" fill-opacity="0.95" stroke="${ps.candidate.color}" stroke-width="1.2" />
+          <text x="${cx}" y="${cy + 21}" text-anchor="middle" fill="${ps.candidate.color}" font-size="9.5" font-weight="bold" font-family="monospace">${ps.candidate.label}</text>
+        `;
+      }
+
+      svg.innerHTML = html;
+    }
+
+    // ==================== MAIN RENDER FUNCTION ====================
+    function render() {
+      const s = STEPS[currentStep];
+      const isHe = (lang === 'he');
+
+      // Body direction
+      const body = document.getElementById('appBody');
+      body.classList.toggle('rtl', isHe);
+
+      // Header & Controls
+      document.getElementById('actBadge').textContent = s.act[lang];
+      document.getElementById('mainTitle').textContent = isHe
+        ? "יוריסטיקות מרובות-ערכים (MVH): מדוע קורה Fallback וקבוצת השארית R(s)"
+        : "Multi-Valued Heuristics (MVH): Why Fallback Happens & The Residue R(s)";
+      document.getElementById('subTitle').textContent = isHe
+        ? "מצגת אינטראקטיבית צעד-אחר-צעד (דו-ממדי: g₁ = מחיר, g₂ = זמן)"
+        : "Interactive Step-by-Step CS Algorithms Walkthrough (2 Objectives: g₁ = Price, g₂ = Time)";
+      document.getElementById('lblPrev').textContent = isHe ? "הקודם" : "Prev";
+      document.getElementById('lblNext').textContent = isHe ? "הבא" : "Next";
+      document.getElementById('lblPlay').textContent = playTimer ? (isHe ? "השהה" : "Pause") : (isHe ? "ניגון אוטומטי" : "Auto-Play");
+      document.getElementById('btnLang').textContent = isHe ? "🇬🇧 English" : "🇮🇱 עברית";
+
+      // Section headers
+      document.getElementById('hdrGraph').textContent = isHe
+        ? "1. גרף החיפוש והיוריסטיקות המרובות H(s)"
+        : "1. Search Graph & Multi-Valued Heuristics H(s)";
+      document.getElementById('hdrPlot').textContent = isHe
+        ? "2. מרחב העלויות הדו-ממדי בצומת s: מחיר (g₁) מול זמן (Tr = g₂)"
+        : "2. 2D Cost Space at State s: g₁ (Price) vs. g₂ (Time / Truncated Tr)";
+      document.getElementById('hdrQueue').textContent = isHe
+        ? "3. חישוב ChooseH ותור הקדימויות OPEN (ממוין לפי f₁)"
+        : "3. ChooseH Calculation & OPEN Min-Heap (Sorted by f₁)";
+      document.getElementById('hdrMemory').textContent = isHe
+        ? "4. זיכרון צומת s: החזית הפעילה F(s) מול קבוצת השארית R(s)"
+        : "4. State s Memory: Frontier F(s) vs. Residue R(s)";
+
+      document.getElementById('lblGeomKey').textContent = isHe ? "אזורי שליטה גיאומטריים:" : "Geometric Regions:";
+      document.getElementById('legTrueCone').textContent = isHe ? "חרוט שליטה דו-ממדי אמיתי (g'₁ ≤ g₁ וגם g'₂ ≤ g₂)" : "True 2D Dominance Cone (g'₁ ≤ g₁ AND g'₂ ≤ g₂)";
+      document.getElementById('legFalseStrip').textContent = isHe ? "רצועת Tr מטעה (g'₂ ≤ g₂ אך g'₁ > g₁)" : "False Tr Strip (g'₂ ≤ g₂ but g'₁ > g₁)";
+      document.getElementById('legResidueZone').textContent = isHe ? "כיס השליטה של קבוצת השארית R(s)" : "Residue R(s) Coverage Pocket";
+      document.getElementById('lblOpenHeapHeader').textContent = isHe ? "תור קדימויות OPEN (שולף ראשון את ה-f₁ = g₁ + h₁ הקטן ביותר):" : "OPEN Priority Queue (Pops Minimum f₁ = g₁ + h₁ First):";
+      document.getElementById('lblFsTitle').textContent = isHe ? "חזית פעילה F(s)" : "Active Frontier F(s)";
+      document.getElementById('lblRsTitle').textContent = isHe ? "קבוצת השארית R(s)" : "Residue Set R(s)";
+      document.getElementById('lblTrashTitle').textContent = isHe ? "🗑️ הדחות מיותרות שנזרקו לפח (הודחו עם b₁ ≤ p₁ — לעולם לא נדרשות!):" : "🗑️ Discarded Redundant Evictions (Evicted with b₁ ≤ p₁ — Never Needed!):";
+      document.getElementById('lblCheckTitle').textContent = isHe ? "צינור קבלת החלטות LocalDom(s, g):" : "LocalDom(s, g) Diagnostic Decision Pipeline:";
+
+      // Stepper Pills
+      const pillsDiv = document.getElementById('stepPills');
+      pillsDiv.innerHTML = STEPS.map((stepObj, idx) => {
+        const active = idx === currentStep;
+        const done = idx < currentStep;
+        const cls = active
+          ? "bg-sky-500 text-slate-950 font-extrabold border-sky-300 shadow"
+          : (done ? "bg-indigo-950/80 text-indigo-200 border-indigo-700/60" : "bg-slate-900 text-slate-400 border-slate-800");
+        return `<button onclick="goToStep(${idx})" class="step-pill px-2 py-1 rounded-lg border text-xs truncate ${cls}">
+                  ${stepObj.pill[lang]}
+                </button>`;
+      }).join('');
+
+      // Narrative Banner
+      document.getElementById('stepNumberBadge').textContent = isHe
+        ? `שלב ${currentStep + 1} מתוך ${STEPS.length}`
+        : `STEP ${currentStep + 1} / ${STEPS.length}`;
+      document.getElementById('stepHeadline').textContent = s.headline[lang];
+      document.getElementById('stepTakeawayBadge').textContent = s.takeaway[lang];
+      document.getElementById('stepExplanation').textContent = s.explanation[lang];
+      document.getElementById('geomCallout').textContent = s.geomNote[lang];
+
+      // Render Graph & 2D Plot
+      renderGraph(s.graphState);
+      renderParetoPlot(s.plotState);
+
+      // Render ChooseH Box
+      document.getElementById('chooseHBox').innerHTML = s.chooseH[lang];
+
+      // Render OPEN Heap
+      const heapDiv = document.getElementById('openHeapContainer');
+      if (s.openHeap.length === 0) {
+        heapDiv.innerHTML = `<div class="text-xs text-slate-500 italic p-2 bg-[#0b1120] rounded border border-slate-800/80 text-center">
+          ${isHe ? "תור OPEN בצומת s ריק בשלב זה" : "OPEN queue for state s is empty at this step"}
+        </div>`;
+      } else {
+        heapDiv.innerHTML = s.openHeap.map(item => {
+          const borderMap = {
+            sky: "border-sky-500/60 bg-sky-950/30",
+            orange: "border-orange-500/60 bg-orange-950/30",
+            emerald: "border-emerald-500/60 bg-emerald-950/40",
+            rose: "border-rose-500/60 bg-rose-950/40"
+          };
+          return `<div class="animate-pop flex items-center justify-between px-3 py-1.5 rounded-lg border ${borderMap[item.color] || borderMap.sky} text-xs font-mono">
+            <div>
+              <span class="font-bold text-white">${item.name}</span>
+              <span class="text-slate-300 ml-2">g=${item.g}</span>
+              <span class="text-indigo-300 ml-1">+ ${item.h}</span>
+              <span class="text-amber-300 ml-1">➔ f=${item.f}</span>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-bold border border-amber-500/40">${item.badge}</span>
+          </div>`;
+        }).join('');
+      }
+
+      // Render Memory Tables
+      document.getElementById('maxG1Badge').textContent = s.maxG1;
+
+      const fsDiv = document.getElementById('fsList');
+      if (s.fs.length === 0) {
+        fsDiv.innerHTML = `<span class="text-slate-500 italic">${isHe ? "ריק (∅)" : "Empty (∅)"}</span>`;
+      } else {
+        fsDiv.innerHTML = s.fs.map(item => `
+          <div class="flex items-center justify-between bg-emerald-950/30 border border-emerald-500/30 px-2 py-1 rounded">
+            <span class="text-emerald-300 font-bold">${item.id}: ${item.g}</span>
+            <span class="text-slate-300">${item.tr}</span>
+          </div>
+        `).join('');
+      }
+
+      const rsDiv = document.getElementById('rsList');
+      if (s.rs.length === 0) {
+        rsDiv.innerHTML = `<span class="text-slate-500 italic">${isHe ? "ריק (∅)" : "Empty (∅)"}</span>`;
+      } else {
+        rsDiv.innerHTML = s.rs.map(item => `
+          <div class="flex items-center justify-between bg-purple-950/40 border border-purple-500/40 px-2 py-1 rounded">
+            <span class="text-purple-300 font-bold">${item.id}: ${item.g}</span>
+            <span class="text-purple-200 text-xs">${item.reason}</span>
+          </div>
+        `).join('');
+      }
+
+      const trashDiv = document.getElementById('trashList');
+      if (s.trash.length === 0) {
+        trashDiv.innerHTML = `<span class="text-slate-500 italic">${isHe ? "טרם הודחו מסלולים מיותרים" : "No redundant evicted paths yet"}</span>`;
+      } else {
+        trashDiv.innerHTML = s.trash.map(t => `<div class="text-slate-400 line-through">${t}</div>`).join('');
+      }
+
+      // Render Checklist
+      const chkDiv = document.getElementById('checklistContainer');
+      chkDiv.innerHTML = s.checklist.map(c => {
+        const stMap = {
+          idle: "bg-slate-900 border-slate-700 text-slate-400",
+          ok:   "bg-emerald-950/40 border-emerald-500/50 text-emerald-200",
+          warn: "bg-amber-950/40 border-amber-500/50 text-amber-200",
+          err:  "bg-rose-950/50 border-rose-500/60 text-rose-200"
+        };
+        const bdgMap = {
+          idle: "bg-slate-800 text-slate-400",
+          ok:   "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40",
+          warn: "bg-amber-500/20 text-amber-300 border border-amber-500/40",
+          err:  "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+        };
+        return `<div class="flex items-center justify-between px-2.5 py-1.5 rounded border ${stMap[c.status]}">
+          <span class="font-medium">${c.label[lang]}</span>
+          <span class="px-2 py-0.5 rounded font-mono font-bold text-xs ${bdgMap[c.status]}">${c.badge}</span>
+        </div>`;
+      }).join('');
+    }
+
+    function goToStep(idx) {
+      currentStep = Math.max(0, Math.min(STEPS.length - 1, idx));
+      render();
+    }
+
+    function nextStep() {
+      if (currentStep < STEPS.length - 1) {
+        currentStep++;
+      } else {
+        currentStep = 0;
+      }
+      render();
+    }
+
+    function prevStep() {
+      if (currentStep > 0) {
+        currentStep--;
+        render();
+      }
+    }
+
+    function toggleAutoPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      } else {
+        playTimer = setInterval(() => {
+          if (currentStep < STEPS.length - 1) {
+            currentStep++;
+            render();
+          } else {
+            clearInterval(playTimer);
+            playTimer = null;
+            render();
+          }
+        }, 5000);
+      }
+      render();
+    }
+
+    function toggleLang() {
+      lang = (lang === 'en') ? 'he' : 'en';
+      render();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') nextStep();
+      if (e.key === 'ArrowLeft') prevStep();
+      if (e.key === ' ') {
+        e.preventDefault();
+        toggleAutoPlay();
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "timestamp": "2026-12-01_122447",
+  "git_commit": "48a4207",
+  "mode": "overnight_extended_apex_and_dh_v4",
+  "k_ladder": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    128,
+    256,
+    512,
+    0
+  ]
+}

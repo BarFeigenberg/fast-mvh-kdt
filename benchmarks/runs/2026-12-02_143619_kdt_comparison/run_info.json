@@ -1,0 +1,258 @@
+{
+  "timestamp": "2026-12-02_150030",
+  "git_commit": "48a4207",
+  "cutoff_s": 90,
+  "modes": [
+    "FAST_MVH_FULL",
+    "FAST_MVH_WITH_HKDT",
+    "KDT_GOAL_LOCAL",
+    "ONLY_GOAL_KDT",
+    "MAYA_BASELINE",
+    "ORACLE_BASELINE"
+  ],
+  "suite": [
+    {
+      "domain": "Grids",
+      "map_id": "grid_25x25_M3_rho-0.6",
+      "M": 3,
+      "queries": [
+        "diag_full",
+        "anti_diag"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        1,
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "MovingAI",
+      "map_id": "MAI_dao_arena",
+      "M": 3,
+      "queries": [
+        "medium_2",
+        "long_3"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "Networks",
+      "map_id": "RGG_n2000",
+      "M": 3,
+      "queries": [
+        "long_3"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "US_Roads",
+      "map_id": "US_BAY_sub5k",
+      "M": 3,
+      "queries": [
+        "long_5"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "Grids",
+      "map_id": "grid_16x16_M4_rho-0.6",
+      "M": 4,
+      "queries": [
+        "diag_full",
+        "anti_diag"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        1,
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "MovingAI",
+      "map_id": "MAI_dao_arena",
+      "M": 4,
+      "queries": [
+        "medium_2"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "Networks",
+      "map_id": "RGG_n120",
+      "M": 4,
+      "queries": [
+        "medium_2"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        0
+      ]
+    },
+    {
+      "domain": "US_Roads",
+      "map_id": "US_ChicagoSketch",
+      "M": 4,
+      "queries": [
+        "long_5"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        0
+      ]
+    },
+    {
+      "domain": "Grids",
+      "map_id": "grid_10x10_M5_rho-0.6",
+      "M": 5,
+      "queries": [
+        "anti_diag",
+        "diag_full"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        1,
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "Networks",
+      "map_id": "RGG_n120",
+      "M": 5,
+      "queries": [
+        "medium_2"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        0
+      ]
+    },
+    {
+      "domain": "US_Roads",
+      "map_id": "US_ChicagoSketch",
+      "M": 5,
+      "queries": [
+        "long_5"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        0
+      ]
+    },
+    {
+      "domain": "Grids",
+      "map_id": "grid_10x10_M6_rho-0.6",
+      "M": 6,
+      "queries": [
+        "anti_diag",
+        "diag_full"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        1,
+        16,
+        0
+      ]
+    },
+    {
+      "domain": "Grids",
+      "map_id": "grid_8x8_M6_rho-0.6",
+      "M": 6,
+      "queries": [
+        "anti_diag"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        0
+      ]
+    },
+    {
+      "domain": "Robotics",
+      "map_id": "Panda_8DOF_RRG",
+      "M": 6,
+      "queries": [
+        "0001",
+        "0005"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        0
+      ]
+    },
+    {
+      "domain": "Networks",
+      "map_id": "RGG_n120",
+      "M": 6,
+      "queries": [
+        "medium_2"
+      ],
+      "heuristics": [
+        "apex",
+        "dh"
+      ],
+      "k": [
+        0
+      ]
+    }
+  ]
+}

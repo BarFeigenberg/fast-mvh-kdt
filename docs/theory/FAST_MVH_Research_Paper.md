@@ -1,182 +1,156 @@
 <div>
 
-# FAST-MVH: Resolving the Dimensionality Reduction Breakdown in Multi-Valued Heuristic Search via Geometric Fallback Forests
+# FAST-MVH: Accelerating Multi-Valued Heuristic Search via Goal-Frontier Spatial Indexing and Dominance Verification
 
 <div class="columns">
 
 ### Abstract
 
-Dimensionality reduction (DR) promises to eliminate one objective coordinate from dominance checking in multi-objective search. In multi-valued heuristic (MVH) search, however, DR fundamentally breaks down: because paths are evaluated with different heuristic vectors, priority queue extraction order shatters path-cost monotonicity. While previously dismissed as an incidental, occasional side-effect, we demonstrate that full-dimensional fallbacks occur in up to 40.6% of node expansions and eviction residues swell to absorb up to 93% of all expanded paths on dense instances. DR in MVH is inherently leaky and cannot eliminate the need for full-dimensional checking. We present FAST-MVH, a sound and complete framework that resolves this breakdown. FAST-MVH confines the fallback to a provably sufficient residue set, which it indexes using a Bentley-Saxe logarithmic forest of static k-d trees; classifies full-dimensional dominators in a single traversal of truncated frontiers; and bypasses 80–90% of heuristic evaluations via local-first ordering and witness caching. On benchmark instances spanning three to eight objectives across diverse topologies, FAST-MVH expands identical paths and produces bit-identical Pareto fronts to the original baseline of Wolff, Felner, and Salzman (SoCS 2026) while achieving an overall geometric mean speedup of 14.15× (and peak acceleration factors reaching up to 620×). Crucially, on heavy-fallback instances, indexing the residue forest with full-dimensional k-d trees accelerates search by up to 15.42× (geometric mean 1.70×) and slashes fallback comparisons by up to 83-fold over unindexed fallback checking, proving that geometric fallback indexing is essential to making DR practical under MVHs.
+In multi-objective shortest-path search, *Multi-Valued Heuristics* (MVHs) provide tighter lower bounds than a single heuristic vector by associating each state $s$ with a Pareto front of heuristic estimates $H(s)$. However, combining MVHs with *Dimensionality Reduction* (DR) in $L\text{-NAMOA}^*_{dr}\text{-mvh}$ introduces two computational bottlenecks that undermine scalability. First, selecting an undominated heuristic vector (`ChooseH`) requires testing multiple candidate bounds $g + h^i$ against the goal frontier $T$ on every node generation and lazy re-evaluation, shifting up to 75% of all dominance comparisons onto the goal frontier. Second, because paths reaching state $s$ bind to different heuristic vectors from $H(s)$, priority-queue extraction order violates $g_1$-monotonicity, forcing a fallback check against the expansion history $G_{\mathrm{cl}}(s)$. Building on recent advances that introduced k-d tree dominance indexing for single-valued search (Shperberg et al. 2025), we investigate geometric indexing under Multi-Valued Heuristics. We demonstrate that the primary bottleneck in MVH search lies at the goal frontier, and introduce **FAST-MVH**, an exact algorithm featuring a dynamic $(M-1)$-dimensional **Goal Frontier K-d Tree** over $T$ that acts as the single largest performance driver. To overcome the monotonicity breakdown, FAST-MVH introduces **Local Full-Witness Verification**, which traverses the local frontier $F(s)$ to seek any full dominator ($p_1 \le g_1$), resolving **96.7%** of all DR breakdowns directly inside $F(s)$ without touching $G_{\mathrm{cl}}(s)$. Combined with **Local-First Operation Reordering** and **Goal-Witness Caching**, FAST-MVH achieves a **21.65× geometric mean speedup** (up to **950.09×**) across 28 canonical high-dimensional benchmark instances ($M=4\dots8$), reduces dominance checks by up to two orders of magnitude, and solves 13 large-scale 8-DOF robotic manipulation queries ($|\Pi^*| \le 422,013$) while cutting node generations by **5.05×** over single-valued search with identical Pareto-optimal solution sets. Finally, our frontier k-d trees generalize directly to single-valued search, accelerating $\text{NAMOA}^*_{dr}$ by up to **60.34×**.
 
 ## 1 Introduction
 
-A shortest path need not be best in every objective. One route is shorter, another faster, a third cheaper. Multi-objective search therefore retains every path whose cost no other path dominates, and returns the Pareto frontier of start-to-goal costs. The retained sets grow quickly with the number of objectives $M$. As they grow, deciding whether a new path is dominated becomes the dominant cost of the search, often exceeding the cost of generating the path itself.
+Multi-objective shortest-path (MOSP) problems model decision scenarios where paths are evaluated across multiple conflicting cost metrics, such as transit time, monetary expense, risk, and energy consumption (Loui 1983; Stewart and White 1991; Salzman et al. 2023). Because no single path typically minimizes all objectives simultaneously, the search objective is to compute the complete Pareto-optimal frontier $\Pi^*$ of mutually non-dominated start-to-goal paths. As the number of objectives $M$ increases, the number of non-dominated paths at each state explodes combinatorially, making vector dominance checking the principal computational bottleneck of multi-objective heuristic search (Mandow and Pérez de la Cruz 2010; Skyler et al. 2024, 2026).
 
-A second difficulty is weak guidance. A single lower-bound vector per state must underestimate every trade-off at once. *Multi-valued heuristics* (MVHs) instead supply a set of vectors, each a lower bound on some of the remaining trade-offs (Geisser et al. 2022; Skyler et al. 2024). The information is richer, but using it is not free: a path may test several heuristic vectors before finding one that the solutions found so far do not refute.
+To prune sub-optimal paths early, heuristic search algorithms rely on admissible lower bounds. Classical algorithms associate each state $s$ with a single heuristic vector $h_{\min}(s)$, formed by taking the component-wise minimum cost to the goal along each objective independently. However, when objectives conflict sharply, a single vector yields weak lower bounds that fail to capture the trade-off geometry of the Pareto front. *Multi-Valued Heuristics* (MVHs) overcome this weakness by storing a finite set of heuristic vectors $H(s) = \langle h^1, \dots, h^{k(s)} \rangle$ at each state $s$, guaranteeing that every optimal path from $s$ to the goal is underestimated by at least one vector in $H(s)$ (Zhang et al. 2023; Skyler et al. 2024; Wolff, Felner, and Salzman 2026).
 
-In single-objective and single-valued heuristic search, *dimensionality reduction* (DR) offers an elegant relief: by extracting nodes in non-decreasing order of their first cost component, that component is guaranteed to be non-decreasing among paths expanded at any given state. Consequently, dominance tests may project out the first coordinate entirely, reducing an $M$-dimensional problem to an $(M-1)$-dimensional one with zero algorithmic overhead (Pulido, Mandow, and Pérez-de-la-Cruz 2015).
+In single-valued search, *Dimensionality Reduction* (DR) offers substantial acceleration: when search nodes are extracted from $\text{OPEN}$ in non-decreasing order of their primary cost component $f_1 = g_1 + h_1$, paths expanded at any state $s$ arrive in non-decreasing order of $g_1$. This $g_1$-monotonicity invariant allows the search to project out coordinate 1 from dominance comparisons, reducing $M$-dimensional dominance checks to $(M-1)$ dimensions at zero cost (Pulido, Mandow, and Pérez-de-la-Cruz 2015; Hernandez Ulloa et al. 2020).
 
-Wolff, Felner, and Salzman (2026) combined MVHs with DR in $L$-NAMOA$^*_{dr}$-mvh. They observed that under MVHs, the cost-monotonicity invariant fails: two paths reaching the same state can be evaluated with different heuristic vectors, allowing a path with a smaller first coordinate to be extracted *after* a path with a larger one. To preserve soundness, they introduced an exact fallback to the full cost history whenever a projected test was inconclusive. Crucially, however, prior work treated this fallback as a rare edge-case anomaly—a minor nuisance to be patched with an unindexed scan.
+Recently, Wolff, Felner, and Salzman (2026) unified MVHs with DR in the algorithm $L\text{-NAMOA}^*_{dr}\text{-mvh}$. To avoid branching the search space by inserting $|H(s)|$ duplicate copies of every path into $\text{OPEN}$, each node $n$ binds to a single active heuristic vector $h^{i(n)} \in H(s(n))$ selected via a routine `ChooseH`. This routine scans $H(s)$ sequentially for the first heuristic estimate $g + h^i$ that is not dominated by the global goal frontier $T$. When a node popped from $\text{OPEN}$ has become goal-dominated since its generation, it lazily advances to the next unrefuted vector in $H(s)$ and is re-inserted into $\text{OPEN}$.
 
-**The Breakdown of Dimensionality Reduction.** Our investigation reveals that this view is fundamentally mistaken. The fallback is not an occasional implementation quirk; it is the physical manifestation of a structural breakdown in the interaction between set-valued heuristics and coordinate projection. When multiple heuristic vectors compete in the priority queue, non-monotonic arrival is pervasive. On dense graphs, fallback checks occur in up to 40.6% of all expansions, and the residue of evicted vectors that must be checked in full dimensions absorbs up to 93% of all expanded paths. DR does not eliminate the $M$-th dimension in MVH search; it merely sweeps it into an unindexed backlog where linear scans create a crippling computational bottleneck.
+However, combining MVHs with DR creates two fundamental bottlenecks that severely restrict the scalability of $L\text{-NAMOA}^*_{dr}\text{-mvh}$:
 
-Shperberg et al. (2026) established that geometric indexing via k-d trees overcomes the single-order $\Omega(n)$ dominance lower bound, answering dominance queries in $O(n^{1-1/d})$ for $d=M-1$. While prior work applied k-d trees solely to local state frontiers in EMOA*, FAST-MVH reveals that in multi-valued heuristic search under dimensionality reduction, geometric indexing must be deployed across **three distinct architectural roles**: (1) accelerating the target/goal frontier $T \equiv G_{\mathrm{cl}}(\text{goal})$ during heuristic candidate selection; (2) indexing dense local frontiers $F(s)$ in projected coordinates; and (3) structuring the append-only eviction residue $R(s)$ in a logarithmic Bentley-Saxe forest. Crucially, the heuristic candidate set $H(s)$ itself is stored in contiguous cache-aligned memory and pruned via lexicographic refutation pointers rather than trees. FAST-MVH leverages this geometric architecture to resolve the dimensionality reduction breakdown. Its contributions are:
+1. **The Goal-Frontier Selection Bottleneck:** In single-valued search, a node checks the goal frontier $T$ at most once upon generation and once upon extraction. In MVH search, `ChooseH` repeatedly evaluates candidates $h^i \in H(s)$ against $T$ until it finds an undominated estimate or exhausts $H(s)$. On high-dimensional benchmarks ($M = 4\dots8$), up to **75% of all scalar dominance comparisons** occur inside `ChooseH` against the global goal frontier $T$.
+2. **The Breakdown of Dimensionality Reduction:** Because two paths reaching state $s$ may bind to different heuristic vectors $h^i, h^j \in H(s)$, ordering $\text{OPEN}$ by $f_1 = g_1 + h^i_1$ no longer guarantees that expanded paths at $s$ arrive in non-decreasing order of $g_1$. When an arriving path $g$ is dominated in projected $(M-1)$ coordinates by a path $p \in F(s)$ that has a worse first coordinate ($p_1 > g_1$), projected dominance is inconclusive. To maintain soundness, $L\text{-NAMOA}^*_{dr}\text{-mvh}$ falls back to an unindexed linear scan over the entire full-dimensional closed expansion history $G_{\mathrm{cl}}(s)$.
 
-1. **Characterization of the DR Breakdown.** We provide the first comprehensive theoretical and empirical analysis of why DR fails under MVHs, quantifying fallback frequencies and residue growth across three to eight objectives.
-2. **A Provably Sufficient Residue.** We prove that full-dimensional fallbacks need not search all expanded paths $C(s)$. Retaining only vectors evicted with a smaller first coordinate ($R(s)$) is strictly sufficient (Lemma 1), eliminating the unbounded growth of the verification set.
-3. **The Logarithmic Fallback Forest.** We index the append-only residue $R(s)$ with a Bentley-Saxe forest of static k-d trees, transforming the fallback from an $O(|R(s)|)$ scan into a sub-linear geometric query.
-4. **Single-Pass Local Witness Classification.** One traversal over the truncated frontier classifies candidates as undominated, fully dominated (settling the test with zero fallback), or truncation-dominated only.
-5. **Operation Reordering and Witness Caching.** Evaluating local dominance before heuristic selection prunes 80–90% of generated paths before `ChooseH` is called, while cached refutation witnesses bypass unpromising heuristic vectors without touching the goal frontier.
-6. **Exhaustive Leave-One-Out Component Ablation.** Across 47 baseline benchmark instances and 28 leave-one-out ablation settings spanning three to eight objectives, FAST-MVH reproduces the exact baseline trajectory while achieving an overall geometric mean speedup of 14.15× (with peaks up to 620×). Systematic leave-one-out ablation isolates the marginal importance of each component, demonstrating that goal frontier k-d indexing (peak 24.34× slowdown when omitted; geometric mean 3.28×) and fallback residue forests (peak 15.42× slowdown when omitted; slashing fallback comparisons by up to 83-fold) are the primary architectural pillars of scalable multi-valued search.
+**Extending Geometric Indexing to Multi-Valued Heuristic Search.** Shperberg et al. (2025) recently demonstrated that organizing each state's local frontier $F(s)$ as a k-d tree (Bentley 1975) accelerates dominance checking in single-valued search (`EMOA*`), identifying multi-valued heuristics as an important open challenge. In this paper, we bridge this gap by extending spatial indexing to MVH search under DR. We show that the transition from single-valued to multi-valued heuristics fundamentally alters the search dynamics:
 
-## 2 Background and the Monotonicity Failure
+- The dominant bottleneck is no longer the local frontier $F(s)$, but the **Goal Frontier $T$ inside `ChooseH`**, which requires dedicated $(M-1)$-dimensional spatial indexing.
+- Overcoming the monotonicity breakdown does not require scanning the full expansion history $G_{\mathrm{cl}}(s)$; instead, our **Local Full-Witness Verification** resolves 96.7% of all DR breakdowns directly inside $F(s)$.
+- Reordering operations to check local dominance before goal dominance, combined with caching refuting goal witnesses, eliminates 80–90% of redundant goal queries.
 
-Let $G=(S,E,c)$ be a finite directed graph with edge costs $c(e)\in\mathbb{R}_{\geq0}^{M}$. Path costs are component-wise sums. A vector $x$ weakly dominates $y$ ($x \le y$ or $x \preceq y$) if $x_k \le y_k$ for all $k \in \{1,\dots,M\}$, and strictly dominates $y$ ($x < y$ or $x \prec y$) if $x \le y$ and $x \neq y$. The objective is to return the cost-unique Pareto frontier $\Pi^*$ of non-dominated start-to-goal paths. We write $\operatorname{Tr}(x)=(x_2,\ldots,x_M)$ for the projection onto the last $d = M-1$ coordinates, and $<_{\mathrm{lex}}$ for lexicographic order.
+Across 90 evaluated benchmark instances ($M=3\dots8$), **FAST-MVH** reduces cumulative runtime on our 28-instance canonical high-dimensional suite from 41.6 hours to 11.8 minutes (**21.65× geometric mean speedup**, up to **950.09×** peak) and solves massive 8-objective robotics queries ($|\Pi^*| \le 422,013$) while generating identical Pareto-optimal solution sets.
 
-**Multi-Valued Heuristics.** An admissible MVH assigns a finite set $H(s)$ to each state such that for every goal-reaching suffix $\pi$ from $s$, some $h\in H(s)$ satisfies $h\preceq c(\pi)$. We assume $H(s_{\mathrm{goal}})=\{0\}$ and, following Wolff, Felner, and Salzman (2026), order each heuristic set lexicographically:
-$$H(s)=\langle h^1,\ldots,h^{k(s)}\rangle, \qquad h^1\leq_{\mathrm{lex}}\cdots\leq_{\mathrm{lex}}h^{k(s)}.$$
-Scanning candidates in this order ensures that the active heuristic index $i(n)$ is non-decreasing along OPEN extractions, which is necessary for admissibility to carry through dimensionality reduction.
+## 2 Background and the Monotonicity Breakdown
 
-**The Mechanics of DR in Single-Valued Search.** In standard search with a consistent single-valued heuristic $h(s)$, a node $n$ has $f(n) = g(n) + h(s(n))$. Because $h(s(n))$ is identical for all paths reaching state $s$, extracting nodes in non-decreasing order of $f_1$ guarantees that the path costs $g_1$ of nodes expanded at $s$ are strictly non-decreasing over time:
-$$g_1(n_{\mathrm{early}}) \le g_1(n_{\mathrm{late}}).$$
-Because $g_1$ never decreases, if an existing path $p$ satisfies $\operatorname{Tr}(p) \preceq \operatorname{Tr}(g)$ for a newly arriving path $g$, then $p_1 \le g_1$ is guaranteed unconditionally. Full dominance ($p \preceq g$) follows immediately from truncated dominance ($\operatorname{Tr}(p) \preceq \operatorname{Tr}(g)$). The first coordinate can be discarded permanently.
+Let $G=(S,E,c)$ be a finite directed graph with non-negative cost vectors $c(e)\in\mathbb{R}_{\geq0}^{M}$. For vectors $x, y \in \mathbb{R}^M$, $x$ weakly dominates $y$ ($(x \preceq y)$) if $x_m \le y_m$ for all $m \in \{1,\dots,M\}$, and strictly dominates $y$ ($(x \prec y)$) if $x \preceq y$ and $x \neq y$. The projection onto the last $M-1$ coordinates is denoted $\operatorname{Tr}(x)=(x_2,\ldots,x_M)$, and $\le_{\mathrm{lex}}$ denotes lexicographic order.
 
-**The Monotonicity Collapse under MVHs.** In MVH search, each path reaching state $s$ is bound to an individual heuristic vector $h^i \in H(s)$. Because OPEN is ordered by $f_1 = g_1 + h^i_1$, a path with a large path cost $g_1$ but a small heuristic component $h_1$ can be extracted *before* an alternative path with a small $g_1$ and a large $h_1$.
+**Multi-Valued Heuristics.** An admissible MVH assigns to each state $s$ a finite set $H(s)$ such that for every path $\pi$ from $s$ to $s_{\mathrm{goal}}$, some $h\in H(s)$ satisfies $h\preceq c(\pi)$. Following Wolff, Felner, and Salzman (2026), $H(s)$ is lexicographically sorted: $H(s)=\langle h^1,\ldots,h^{k(s)}\rangle$ with $h^1\leq_{\mathrm{lex}}\cdots\leq_{\mathrm{lex}}h^{k(s)}$. Each search node $n = (s, g, i)$ stores its state $s(n)$, accumulated cost $g(n)$, and active heuristic index $i(n) \in \{1, \dots, k(s)\}$, prioritized in $\text{OPEN}$ by $f(n) = g(n) + h^{i(n)}(s(n))$.
 
-To make this breakdown explicit, consider a 3-objective problem ($M=3$) at state $s$ with $H(s) = \{h^1, h^2\}$, where $h^1 = (2, 4, 4)$ and $h^2 = (6, 1, 1)$. Three paths reach $s$:
-- Path A: $g(A) = (10, 5, 5)$, evaluated with $h^1$:
-  $$g_1(A) = 10, \; h^1_1 = 2 \implies f_1(A) = 12 \quad \text{(Extracted 1st)}$$
-- Path B: $g(B) = (8, 6, 6)$, evaluated with $h^2$:
-  $$g_1(B) = 8, \; h^2_1 = 6 \implies f_1(B) = 14 \quad \text{(Extracted 2nd)}$$
-- Path C: $g(C) = (9, 6, 6)$, evaluated with $h^2$:
-  $$g_1(C) = 9, \; h^2_1 = 6 \implies f_1(C) = 15 \quad \text{(Extracted 3rd)}$$
+**Why DR Holds in Single-Valued Search.** With a single consistent heuristic $h(s)$, every path reaching state $s$ adds the exact same lower-bound vector $h(s)$. Because $\text{OPEN}$ extracts nodes in non-decreasing order of $f_1 = g_1 + h_1(s)$, paths expanded at state $s$ arrive in non-decreasing order of $g_1$: $g_1(n_{\mathrm{early}}) \le g_1(n_{\mathrm{late}})$. Consequently, if a previously expanded path $p \in F(s)$ satisfies $\operatorname{Tr}(p) \preceq \operatorname{Tr}(g)$, the relation $p_1 \le g_1$ holds automatically, guaranteeing that $p \preceq g$ in all $M$ coordinates.
 
-The extraction order is strictly governed by $f_1$ ($12 < 14 < 15$). However, Path B arrives at state $s$ with $g_1(B) = 8 < g_1(A) = 10$, completely shattering $g_1$ monotonicity.
+**Search Data Structures.** Following Wolff, Felner, and Salzman (2026), each state $s$ keeps two sets of expanded path costs: the full $M$-dimensional closed list $G_{\mathrm{cl}}(s)$ of every path expanded at $s$, and the *projected frontier* $F(s)$ of truncated costs $\operatorname{Tr}(g)$, from which an entry is removed as soon as a later expanded path weakly dominates it in projection. The goal frontier $T$ stores the truncated costs of the solutions found so far. A newly generated path is discarded if it is dominated at its state (*local check*, against $F(s)$ and, if necessary, $G_{\mathrm{cl}}(s)$) or if its estimate $g+h^{i}$ is dominated by $T$ (*goal check*).
 
-When Path C arrives with $g(C) = (9, 6, 6)$, inspect its relationship with Path A in truncated coordinates $2 \dots M$: $\operatorname{Tr}(g(A)) = (5, 5) \le \operatorname{Tr}(g(C)) = (6, 6)$. Under naive dimensionality reduction, Path A appears to dominate Path C, and Path C would be pruned. In reality, $g_1(A) = 10 > g_1(C) = 9$, so $g(A) \not\le g(C)$: Path A does **not** dominate Path C. Furthermore, Path B has $g(B) = (8, 6, 6) \le g(C) = (9, 6, 6)$, so Path B *does* strictly dominate Path C in full dimensions. However, if Path B was previously evicted from $F(s)$ during an intermediate expansion, Path B is no longer in $F(s)$. Pruning Path C without checking dimension 1 or without querying evicted residues discards a sound Pareto-optimal path.
+**The Monotonicity Breakdown under MVHs.** Under an MVH, different paths reaching the same state $s$ may bind to different vectors of $H(s)$. If a path with a small $g_1$ is bound to a vector with a large first component, its priority $f_1$ is inflated and it may be extracted *after* a path with a larger $g_1$.
 
-## 3 The Fallback Breakdown and Resolution
+Figure 1 illustrates this with $M=2$, where $\operatorname{Tr}(g)=g_2$ is a scalar. State $s$ has $H(s)=\langle h^1=(2,8), h^2=(6,2)\rangle$. Path A reaches $s$ via parent $u_1$ with $g(A)=(10,3)$; paths B and C reach $s$ via parent $u_2$ with $g(B)=(8,6)$ and $g(C)=(9,6)$, after an early goal solution $t=(10,12)$ is already in $T$.
 
-To prevent unsound pruning, $L$-NAMOA$^*_{dr}$-mvh maintains two sets per state: the truncated frontier $F(s)$ (storing full vectors but comparing on $\operatorname{Tr}$) and the history of all expanded path costs $C(s)$. When a candidate arrival $g$ is truncation-dominated by $F(s)$ but $g_1 < \max_{p\in F(s)} p_1$, it triggers a *fallback* check: a full-dimensional scan over all of $C(s)$.
+- *Why B and C use a different heuristic than A:* `ChooseH` binds each path to the first $h^i$ whose estimate $g+h^i$ is not dominated by $T$. Because A arrives via $u_1$ with $g_2=3$, its first estimate $g(A)+h^1=(12,11)$ is undominated by $t=(10,12)$ ($11 < 12$), so A keeps $h^1$ with $f_1(A)=12$. Because B and C arrive via $u_2$ with $g_2=6$, their $h^1$ estimates $g(B)+h^1=(10,14)$ and $g(C)+h^1=(11,14)$ are dominated by $t=(10,12)$. `ChooseH` therefore rejects $h^1$ and binds B and C to $h^2=(6,2)$, yielding $f_1(B)=14$ and $f_1(C)=15$.
+- *Why $g_1$-monotonicity and naive DR break:* $\text{OPEN}$ extracts A ($f_1=12$) before B ($f_1=14$) and C ($f_1=15$), even though $g_1(B)=8 < 10=g_1(A)$. When A is expanded, $F(s)=G_{\mathrm{cl}}(s)=\{(10,3)\}$. When B subsequently arrives at $s$, $\operatorname{Tr}(g(A))=3 \le 6=\operatorname{Tr}(g(B))$, so naive DR would falsely prune B despite $10 > 8$. $L\text{-NAMOA}^*_{dr}\text{-mvh}$ detects $p_1 > g_1$ and falls back to scanning $G_{\mathrm{cl}}(s)$ in full $M$ dimensions, confirming B is undominated and updating $F(s)=\{(10,3),(8,6)\}$.
 
-### 3.1 Algorithmic Walkthrough of the Decision Pipeline
-
-FAST-MVH replaces unindexed scans with a streamlined, geometric verification pipeline. Algorithm 1 details the query structure:
-
-1. **Truncated Query & Witness Classification (lines 9–14).** When testing a candidate $g$ at state $s$, $\mathrm{LocalDom}(s,g)$ traverses the truncated frontier $F(s)$ over coordinates $2 \dots M$. During this single traversal, each truncated dominator $p$ is inspected in coordinate 1:
-   - **`NONE` (Undominated):** If no $p \in F(s)$ satisfies $\operatorname{Tr}(p) \preceq \operatorname{Tr}(g)$, coverage guarantees that no path expanded at $s$ dominates $g$. The test returns `false` immediately.
-   - **`FULL` (Full Witness):** If any truncated dominator satisfies $p_1 \le g_1$, then $p$ dominates $g$ in all $M$ coordinates. Path $g$ is provably dominated. The test returns `true` immediately, **completely bypassing the fallback check**.
-   - **`TR_ONLY` (Truncation Dominator Only):** If every truncated dominator has $p_1 > g_1$, truncation is inconclusive. The test proceeds to the fallback.
-2. **Residue Fallback (line 15).** The algorithm queries the residue set $R(s)$ in full $M$ dimensions. If any $r \in R(s)$ satisfies $r \preceq g$, the query returns `true` (a "bad fallback", confirming $g$ is dominated). Otherwise, it returns `false` (a "good fallback", successfully salvaging an optimal path).
-
-<div class="algorithm">
-
-**Algorithm 1: Dominance Queries, Witness Classification, and Update**
-
-| | |
-|--:|:--|
-| 1 | **function** $\mathrm{Find}(\mathcal{K},q,\kappa)$ |
-| 2 | &emsp; $\Sigma\leftarrow$ roots of $\mathcal{K}$ |
-| 3 | &emsp; **while** $\Sigma \neq \emptyset$ **do** |
-| 4 | &emsp;&emsp; pop $v$ from $\Sigma$; **if** $\kappa(\ell(v)) \nleq q$ **then continue** |
-| 5 | &emsp;&emsp; **yield** each $p\in P(v)$ with $\kappa(p)\preceq q$ |
-| 6 | &emsp;&emsp; push the children of $v$ on $\Sigma$ |
-| 7 | **function** $\mathrm{GoalDom}(f)$ |
-| 8 | &emsp; **return true** iff $\mathrm{Find}(T,\operatorname{Tr}(f),\operatorname{Tr})$ yields |
-| 9 | **function** $\mathrm{LocalDom}(s,g)$ |
-| 10 | &emsp; $w\leftarrow\mathrm{NONE}$ |
-| 11 | &emsp; **for each** $p\in\mathrm{Find}(F(s),\operatorname{Tr}(g),\operatorname{Tr})$ **do** |
-| 12 | &emsp;&emsp; **if** $p_1\le g_1$ **then return true** &emsp;&emsp;▷ full witness found, bypass fallback |
-| 13 | &emsp;&emsp; $w\leftarrow\mathrm{TR}$ |
-| 14 | &emsp; **if** $w=\mathrm{NONE}$ **then return false** &emsp;&emsp;▷ no truncated dominator |
-| 15 | &emsp; **return true** iff $\mathrm{Find}(R(s),g,\mathrm{id})$ yields &emsp;&emsp;▷ exact residue fallback |
-| 16 | **procedure** $\mathrm{Update}(s,g)$ |
-| 17 | &emsp; **for each** $p\in F(s)$ with $\operatorname{Tr}(g)\preceq\operatorname{Tr}(p)$ **do** |
-| 18 | &emsp;&emsp; remove $p$ from $F(s)$ |
-| 19 | &emsp;&emsp; **if** $p_1 \lt g_1$ **then** append $p$ to $R(s)$ &emsp;&emsp;▷ retain only necessary residue |
-| 20 | &emsp; insert $g$ into $F(s)$ |
-
+<div class="wide" style="column-span: all; width: 100%; margin: 6px 0 8px 0; text-align: center;">
+  <img src="scratchpad/figure1_dr_breakdown.svg" style="max-width: 100%; height: auto;" alt="Figure 1">
+  <p style="font-size: 8pt; text-align: justify; margin-top: 3px;"><strong>Figure 1:</strong> Breakdown of $g_1$-monotonicity under an MVH ($M=2$). <strong>(a)</strong> Early goal solution $t=(10,12) \in T$ refutes $h^1=(2,8)$ for paths B and C ($g_2=6$) while leaving $h^1$ valid for A ($g_2=3$), inflating $f_1(B)=14 > 12=f_1(A)$ so B arrives at $s$ after A despite $g_1(B)=8 < 10=g_1(A)$. <strong>(b)</strong> At state $s$, B and C fall inside A's naive-DR region ($g_2 \ge 3$) but outside A's true dominance cone ($g_1 \ge 10$); B acts as a local full witness for C ($B \preceq C$).</p>
 </div>
 
-### 3.2 Concrete Numerical Walkthrough
+## 3 The FAST-MVH Search Framework
 
-To see how the residue and witness classification interact, consider four paths arriving at state $s$ in a 3-objective problem ($M=3$):
+To resolve both bottlenecks while preserving exact solution soundness, FAST-MVH couples a top-level search loop (Algorithm 1) with accelerated dominance verification (Algorithm 2) and witness-cached heuristic selection (Algorithm 3). FAST-MVH retains the canonical data structures $F(s)$, $G_{\mathrm{cl}}(s)$, and $T$ from $L\text{-NAMOA}^*_{dr}\text{-mvh}$, but redesigns their spatial indexing and operation coordination.
 
-1. **Path A expands:** Cost $g_A = (10, 5, 5)$. $F(s) = \{(10, 5, 5)\}$, $R(s) = \emptyset$.
-2. **Path B expands:** Cost $g_B = (8, 4, 4)$. Because $\operatorname{Tr}(g_B) = (4, 4) \preceq \operatorname{Tr}(g_A) = (5, 5)$, $\mathrm{Update}$ evicts Path A. Notice that $(g_A)_1 = 10 > (g_B)_1 = 8$. Thus, $g_B \preceq g_A$ holds in all 3 coordinates: Path B fully dominates Path A. Path A can never dominate any future candidate that Path B does not already dominate. Hence, line 19 discards Path A completely. $F(s) = \{(8, 4, 4)\}$, and $R(s)$ remains empty.
-3. **Path C expands:** Cost $g_C = (12, 3, 3)$. Since $\operatorname{Tr}(g_C) = (3, 3) \preceq \operatorname{Tr}(g_B) = (4, 4)$, Path B is evicted. Here, however, $(g_B)_1 = 8 < (g_C)_1 = 12$. Path C does *not* fully dominate Path B. Path B could dominate a future candidate that Path C does not. Therefore, line 19 appends Path B to $R(s)$. Now $F(s) = \{(12, 3, 3)\}$ and $R(s) = \{(8, 4, 4)\}$.
-4. **Candidate Path D arrives:** Cost $g_D = (9, 3, 3)$.
-   - *Truncated check against $F(s)$:* Path C has $\operatorname{Tr}(g_C) = (3, 3) \preceq \operatorname{Tr}(g_D) = (3, 3)$.
-   - *Witness test (line 12):* $(g_C)_1 = 12 > (g_D)_1 = 9$. Path C is not a full witness. $w$ is set to $\mathrm{TR}$.
-   - *Fallback query (line 15):* The query checks $R(s) = \{(8, 4, 4)\}$. Testing Path B: $(g_B)_2 = 4 > (g_D)_2 = 3$, so Path B does not dominate Path D.
-   - *Outcome:* The query returns `false`. Path D is correctly salvaged as an undominated path.
-
-Had candidate D instead arrived with cost $g_D' = (14, 3, 3)$, Path C would have satisfied $(g_C)_1 = 12 \le 14$, triggering the early exit at line 12 as a `FULL` witness and resolving the query in $O(1)$ without touching $R(s)$.
-
-### 3.3 Theoretical Soundness
-
-**Lemma 1 (Residue Sufficiency).** *Suppose no $p\in F(s)$ satisfies $p\preceq g$. Then some expanded path $a\in C(s)$ satisfies $a\preceq g$ if and only if some residue vector $r\in R(s)$ satisfies $r\preceq g$.*
-
-*Proof.* Since $R(s)\subseteq C(s)$, the "if" direction is immediate. For the "only if" direction, let $a_0\in C(s)$ with $a_0\preceq g$. By assumption, no vector in the current live frontier $F(s)$ dominates $g$, so $a_0\notin F(s)$. Therefore, $a_0$ was evicted from $F(s)$ during some subsequent expansion of a vector $b$, meaning $\operatorname{Tr}(b)\preceq\operatorname{Tr}(a_0)$. If $b_1 > (a_0)_1$, then by line 19 of Algorithm 1, $a_0$ was appended to $R(s)$, and we are done with $r = a_0$. If instead $b_1 \le (a_0)_1$, then $b \preceq a_0$ in all $M$ coordinates. By transitivity of weak dominance, $b \preceq g$. We can set $a_1 = b$ and repeat the argument. Because each eviction corresponds to a strictly later expansion event and the search history is finite, the chain $a_0, a_1, \dots$ cannot continue indefinitely. It cannot terminate in $F(s)$ because no member of $F(s)$ dominates $g$. Hence, the chain must terminate at an eviction where the evictor had a larger first coordinate, placing that vector into $R(s)$. $\square$
-
-**Lemma 2 (Local Exactness).** *$\mathrm{LocalDom}(s,g)$ returns true if and only if some expanded path $a\in C(s)$ satisfies $a\preceq g$.*
-
-*Proof.* Coverage of $C(s)$ by $F(s)$ in the projected coordinates is an invariant maintained by $\mathrm{Update}$. If $\mathrm{Find}$ at line 11 yields nothing, no expanded path dominates even $\operatorname{Tr}(g)$, so no path dominates $g$ in full space. A return at line 12 exhibits an explicit witness $p\in F(s)\subseteq C(s)$ with $p\preceq g$. Otherwise, every truncated dominator in $F(s)$ has been checked and none dominates $g$ in all coordinates. In that event, Lemma 1 proves that querying $R(s)$ at line 15 is exact. Bounding-box pruning in $\mathrm{Find}$ skips only subtrees containing no qualifying vector. $\square$
-
-## 4 FAST-MVH Algorithmic Architecture
-
-Algorithm 2 presents the full node lifecycle. It extracts nodes from OPEN, applies lazy goal re-evaluation, tests local dominance, and expands undominated paths.
+### 3.1 Main Search Architecture (Algorithm 1)
 
 <div class="algorithm">
 
-**Algorithm 2: FAST-MVH Main Search Loop**
+**Algorithm 1: FAST-MVH Main Search Loop**
 
-**Input:** Graph $G$, $s_{\mathrm{start}},s_{\mathrm{goal}}$, and lexicographically ordered admissible MVH $H$.  
-**Output:** Cost-unique Pareto-optimal path set $\mathrm{Sols}$.
+**Input:** Graph $G$, start state $s_{\mathrm{start}}$, goal state $s_{\mathrm{goal}}$, and lexicographically ordered admissible MVH $H$.  
+**Output:** Pareto-optimal solution set $\mathrm{Sols}$.
 
 | | |
 |--:|:--|
-| 1 | $\mathrm{Sols}\leftarrow\emptyset;\quad F(s),R(s)\leftarrow\emptyset$ for all $s$ |
-| 2 | $n\leftarrow(s_{\mathrm{start}},0,1)$; $\mathrm{parent}(n)\leftarrow\perp$ |
-| 3 | $\mathrm{OPEN}\leftarrow\{n\}$ |
+| 1 | $\mathrm{Sols}\leftarrow\emptyset;\quad T\leftarrow\emptyset$ |
+| 2 | **for each** state $s$ in $G$ **do** $F(s)\leftarrow\emptyset;\quad G_{\mathrm{cl}}(s)\leftarrow\emptyset$ |
+| 3 | $n\leftarrow(s_{\mathrm{start}},\mathbf{0},1);\quad \mathrm{parent}(n)\leftarrow\perp;\quad \mathrm{OPEN}\leftarrow\{n\}$ |
 | 4 | **while** $\mathrm{OPEN} \neq \emptyset$ **do** |
 | 5 | &emsp; $n\leftarrow\mathrm{OPEN.PopMin}()$ |
-| 6 | &emsp; **if** $\mathrm{GoalDom}(g(n)+h^{i(n)}(s(n)))$ **then** |
-| 7 | &emsp;&emsp; $i\leftarrow\mathrm{ChooseH}(s(n),g(n),i(n)+1,\mathrm{true})$ |
-| 8 | &emsp;&emsp; **if** $i \neq \perp$ **then** $i(n)\leftarrow i$; insert $n$ in $\mathrm{OPEN}$ |
-| 9 | &emsp;&emsp; **continue** |
-| 10 | &emsp; **if** $\mathrm{LocalDom}(s(n),g(n))$ **then continue** |
-| 11 | &emsp; $\mathrm{Update}(s(n),g(n))$ |
-| 12 | &emsp; **if** $s(n)=s_{\mathrm{goal}}$ **then** add $n$ to $\mathrm{Sols}$; **continue** |
-| 13 | &emsp; **for each** $s'\in\mathrm{Succ}(s(n))$ **do** |
-| 14 | &emsp;&emsp; $g'\leftarrow g(n)+c(s(n),s')$ |
-| 15 | &emsp;&emsp; **if** $\mathrm{LocalDom}(s',g')$ **then continue** &emsp;&emsp;▷ local test before selection |
-| 16 | &emsp;&emsp; $i'\leftarrow\mathrm{ChooseH}(s',g',1,\mathrm{false})$ |
-| 17 | &emsp;&emsp; **if** $i'\ne\bot$ **then** insert $(s',g',i')$ with parent $n$ in $\mathrm{OPEN}$ |
-| 18 | **return** $\mathrm{Sols}$ |
+| 6 | &emsp; **if** $s(n)\neq s_{\mathrm{goal}}$ **and** $\mathrm{LocalDom}(s(n),g(n))$ **then continue** &emsp;▷ Local-First Pruning |
+| 7 | &emsp; $(dominated, t^*) \leftarrow \mathrm{GoalDomWitness}(g(n)+h^{i(n)}(s(n)))$ |
+| 8 | &emsp; **if** $dominated$ **then** |
+| 9 | &emsp;&emsp; $i\leftarrow\mathrm{ChooseH}(s(n),g(n),i(n)+1,\mathrm{true},t^*)$ &ensp;▷ Seed witness $t^*$ |
+| 10 | &emsp;&emsp; **if** $i \neq \perp$ **then** $i(n)\leftarrow i$; insert $n$ in $\mathrm{OPEN}$ |
+| 11 | &emsp;&emsp; **continue** |
+| 12 | &emsp; $\mathrm{Update}(s(n),g(n))$ &emsp;▷ Updates $T$ if $s(n)=s_{\mathrm{goal}}$, else $F(s(n)), G_{\mathrm{cl}}(s(n))$ |
+| 13 | &emsp; **if** $s(n)=s_{\mathrm{goal}}$ **then** add $n$ to $\mathrm{Sols}$; **continue** |
+| 14 | &emsp; **for each** $s'\in\mathrm{Succ}(s(n))$ **do** |
+| 15 | &emsp;&emsp; $g'\leftarrow g(n)+c(s(n),s')$ |
+| 16 | &emsp;&emsp; **if** $s'\neq s_{\mathrm{goal}}$ **and** $\mathrm{LocalDom}(s',g')$ **then continue** &ensp;▷ Local-First Pruning |
+| 17 | &emsp;&emsp; $i'\leftarrow\mathrm{ChooseH}(s',g',1,\mathrm{false},\perp)$ |
+| 18 | &emsp;&emsp; **if** $i'\neq\perp$ **then** insert $(s',g',i')$ with parent $n$ in $\mathrm{OPEN}$ |
+| 19 | **return** $\mathrm{Sols}$ |
 
 </div>
+
+Algorithm 1 coordinates the best-first search cycle:
+- **Search Node Representation & Initialization (lines 1–3):** Each search node $n = (s, g, i)$ stores its state $s(n)$, accumulated cost vector $g(n)$, and active heuristic index $i(n) \in \{1,\dots,k(s)\}$. Line 3 initializes $\mathrm{OPEN}$ with root node $n=(s_{\mathrm{start}}, \mathbf{0}, 1)$ starting at the lexicographically first heuristic $h^1 \in H(s_{\mathrm{start}})$ with zero accumulated cost $\mathbf{0} \in \mathbb{R}^M$ and null parent $\perp$.
+- **Extraction & Local-First Pruning (lines 4–6):** Nodes are extracted in increasing order of primary priority $f_1 = g_1 + h^i_1$. Before invoking expensive goal queries, line 6 applies **Local-First Pruning** against $F(s)$, immediately discarding nodes that became locally dominated while queued in $\mathrm{OPEN}$.
+- **Goal Dominance & Witness Capture (lines 7–11):** If local pruning passes, $\mathrm{GoalDomWitness}$ evaluates $g+h^i$ against the goal tree $T$. Crucially, it returns the specific refuting goal witness vector $t^* \in T$ that weakly dominates $g+h^i$. This witness $t^*$ is passed directly to $\mathrm{ChooseH}$ (line 9) to seed $O(M)$ cache-line refutations for subsequent candidate heuristics, eliminating redundant k-d tree traversals.
+- **Frontier Updates & Successor Expansion (lines 12–19):** Surviving nodes update the relevant frontier via $\mathrm{Update}$ (line 12), archive solutions if $s=s_{\mathrm{goal}}$ (line 13), or generate successors filtered locally first (line 16) and pushed to $\mathrm{OPEN}$ with their first valid heuristic (lines 17–18).
+
+### 3.2 Accelerated Dominance Checking & Frontier Management (Algorithm 2)
+
+<div class="algorithm">
+
+**Algorithm 2: Accelerated Dominance Checking & Frontier Management**
+
+| | |
+|--:|:--|
+| 1 | **function** $\mathrm{GoalDomWitness}(f)$ |
+| 2 | &emsp; **for each** $p \in T$ with $\operatorname{Tr}(p) \preceq \operatorname{Tr}(f)$ **do** &ensp;▷ Dynamic $(M-1)$-D Goal Tree |
+| 3 | &emsp;&emsp; **return** $(\mathrm{true}, p)$ &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;▷ Refuting witness $p \in T$ |
+| 4 | &emsp; **return** $(\mathrm{false}, \perp)$ |
+| 5 | **function** $\mathrm{LocalDom}(s,g)$ |
+| 6 | &emsp; $has\_projected \leftarrow \mathrm{false}$ |
+| 7 | &emsp; **for each** $p \in F(s)$ with $\operatorname{Tr}(p) \preceq \operatorname{Tr}(g)$ **do** &ensp;▷ Adaptive $(M-1)$-D Tree $F(s)$ |
+| 8 | &emsp;&emsp; **if** $p_1 \le g_1$ **then return true** &emsp;&emsp;&emsp;&emsp;&emsp;▷ Local full witness; bypass $G_{\mathrm{cl}}(s)$ |
+| 9 | &emsp;&emsp; $has\_projected \leftarrow \mathrm{true}$ &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;▷ Projected dominator with $p_1 > g_1$ |
+| 10 | &emsp; **if not** $has\_projected$ **then return false** &ensp;▷ Undominated in projection |
+| 11 | &emsp; **for each** $p \in G_{\mathrm{cl}}(s)$ **do** &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;▷ Fallback: full $M$-D history scan |
+| 12 | &emsp;&emsp; **if** $p \preceq g$ **then return true** |
+| 13 | &emsp; **return false** |
+| 14 | **procedure** $\mathrm{Update}(s,g)$ |
+| 15 | &emsp; **if** $s = s_{\mathrm{goal}}$ **then** &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;▷ Update goal frontier $T$ |
+| 16 | &emsp;&emsp; **for each** $p \in T$ with $\operatorname{Tr}(g) \preceq \operatorname{Tr}(p)$ **do** remove $p$ from $T$ |
+| 17 | &emsp;&emsp; insert $g$ into $T$ |
+| 18 | &emsp; **else** &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;▷ Update local state frontiers |
+| 19 | &emsp;&emsp; **for each** $p \in F(s)$ with $\operatorname{Tr}(g) \preceq \operatorname{Tr}(p)$ **do** remove $p$ from $F(s)$ |
+| 20 | &emsp;&emsp; insert $g$ into $F(s)$; append $g$ to $G_{\mathrm{cl}}(s)$ |
+
+</div>
+
+Algorithm 2 coordinates all dominance testing and frontier update operations:
+- **Goal Dominance with Witness Capture (`GoalDomWitness`, lines 1–4):** Queries the dynamic Goal K-d Tree $T$ in $(M-1)$ dimensions. If any solution $p \in T$ satisfies $\operatorname{Tr}(p) \preceq \operatorname{Tr}(f)$, it immediately returns $(\mathrm{true}, p)$, providing the explicit witness $p$ used to accelerate subsequent candidate evaluations in $\mathrm{ChooseH}$.
+- **Local Dominance with Full-Witness Verification (`LocalDom`, lines 5–13):** Rather than falling back to an unindexed scan of $G_{\mathrm{cl}}(s)$ whenever an arriving path encounters a projected dominator with $p_1 > g_1$, `LocalDom` inspects candidates in $F(s)$ to seek an explicit **Local Full Witness** ($p_1 \le g_1$, line 8). If found, $p \preceq g$ in all $M$ dimensions and `LocalDom` returns `true` immediately, **bypassing the fallback scan entirely**. Only if every projected dominator in $F(s)$ has $p_1 > g_1$ does line 11 fall back to checking $G_{\mathrm{cl}}(s)$ in full $M$ dimensions.
+- **Frontier Management (`Update`, lines 14–20):** Updates $T$ upon goal arrivals or $F(s)$ and $G_{\mathrm{cl}}(s)$ upon regular expansions, removing weakly dominated points from the trees.
+- **Walkthrough on Figure 1(b):** In Figure 1(b), after A $(10,3)$ and B $(8,6)$ are expanded, $F(s)=\{(10,3),(8,6)\}$. When path C $(9,6)$ arrives, $F(s)$ contains projected dominator A ($3 \le 6$, but $10 > 9$) and projected dominator B ($6 \le 6$ and $8 \le 9$). Whereas the reference algorithm compares $g_1$ only against the maximum first coordinate in $F(s)$ ($10 > 9$) and triggers an expensive scan of $G_{\mathrm{cl}}(s)$, FAST-MVH identifies B at line 8 as an explicit **local full witness** ($B \preceq C$), pruning C immediately without touching $G_{\mathrm{cl}}(s)$.
+
+**Lemma 1 (Local Exactness).** *$\mathrm{LocalDom}(s,g)$ returns true if and only if some previously expanded path $a\in G_{\mathrm{cl}}(s)$ satisfies $a\preceq g$.*
+
+*Proof.* Every expanded path $a \in G_{\mathrm{cl}}(s)$ either remains in $F(s)$ or was evicted by some path $b$ with $\operatorname{Tr}(b) \preceq \operatorname{Tr}(a)$; by transitivity, some $p \in F(s)$ satisfies $\operatorname{Tr}(p) \preceq \operatorname{Tr}(a)$. If line 7 finds no projected dominator in $F(s)$, no $a \in G_{\mathrm{cl}}(s)$ satisfies $\operatorname{Tr}(a) \preceq \operatorname{Tr}(g)$, so $g$ cannot be dominated by any path in $G_{\mathrm{cl}}(s)$ and line 10 returns `false`. If line 8 returns `true`, it identifies an explicit witness $p \in F(s) \subseteq G_{\mathrm{cl}}(s)$ with $p \preceq g$. Otherwise, line 11 checks $G_{\mathrm{cl}}(s)$ in all $M$ dimensions.
+
+## 4 Local-First Ordering and Accelerated Heuristic Selection
 
 ### 4.1 Local-First Operation Reordering
 
-A critical performance bottleneck in $L$-NAMOA$^*_{dr}$-mvh is that it binds an active heuristic vector to every generated successor via `ChooseH` *before* checking local dominance against $F(s')$. On dense graphs, 80% to 90% of generated successors are locally dominated by existing paths to the same state. Evaluating `ChooseH` first wastes hundreds of goal-frontier queries on paths destined for immediate rejection.
+In reference $L\text{-NAMOA}^*_{dr}\text{-mvh}$, both node extraction and successor generation evaluate goal dominance and `ChooseH` *before* checking local dominance at the state. Because 80–90% of generated paths on cyclic graphs are locally dominated—and many queued nodes become locally dominated before extraction—evaluating `ChooseH` first wastes expensive goal-frontier queries and re-inserts dead nodes into $\text{OPEN}$ with higher heuristic indices. FAST-MVH reverses this order, checking $\mathrm{LocalDom}$ *before* $\mathrm{GoalDomWitness}$ and $\mathrm{ChooseH}$ at both extraction (Algorithm 1, line 6) and generation (line 16). Since both checks are side-effect-free predicates on $F(s)$ and $T$, this reordering preserves exact pruning equivalence while eliminating 80–90% of `ChooseH` calls and cutting lazy $\text{OPEN}$ re-insertions by **4.4×**.
 
-FAST-MVH reverses this order (lines 15–16). Because both $\mathrm{LocalDom}$ and $\mathrm{ChooseH}$ are side-effect-free predicates, evaluating the cheaper and more selective local test first alters neither which nodes enter OPEN nor their assigned heuristic index. It simply eliminates 80–90% of all calls to `ChooseH`.
-
-### 4.2 Heuristic Selection and Witness Caching
-
-When `ChooseH` is called, candidate heuristic vectors are evaluated in lexicographic order. FAST-MVH accelerates this scan using two exact mechanisms (Algorithm 3):
-
-1. **Redundancy Pointers ($\rho_s(i)$).** For each candidate $h^i$, $\rho_s(i)$ stores the largest index $j < i$ such that $\operatorname{Tr}(h^j) \le \operatorname{Tr}(h^i)$:
-   $$\rho_s(i) = \max \{j < i \mid \operatorname{Tr}(h^j) \le \operatorname{Tr}(h^i)\}$$
-   (setting $\rho_s(i) = \perp$ if no such $j$ exists). If candidate $h^j$ has already been refuted by the goal frontier, then $\operatorname{Tr}(g + h^j) \le \operatorname{Tr}(g + h^i)$ implies that $h^i$ is also refuted by the exact same goal vector, allowing line 5 to skip $h^i$ without touching the goal frontier.
-2. **Goal-Witness Caching.** When a goal-frontier query refutes a candidate $g + h^i$, the refuting vector $t \in T$ is cached. Subsequent candidates first check if the cached witness still dominates their truncated evaluation. Because evaluating a single cached vector costs $O(M)$ scalar operations, this bypasses the full k-d tree traversal over $T$ in the vast majority of cases.
+### 4.2 Accelerated Heuristic Selection (Algorithm 3: $\mathrm{ChooseH}$)
 
 <div class="algorithm">
 
-**Algorithm 3: $\mathrm{ChooseH}(s,g,j,b)$**
+**Algorithm 3: $\mathrm{ChooseH}(s,g,j,b,t^*)$ with Witness Caching & Redundancy Pointers**
 
-**Precondition:** $b$ is true only if $h^{j-1}$ was just refuted by $\mathrm{GoalDom}$.
+**Input:** State $s$, path cost $g$, start index $j$, boolean $b$ indicating whether $h^{j-1}$ was just refuted, and initial goal witness $t^* \in T \cup \{\perp\}$.  
+**Output:** First valid heuristic index $i$, or $\perp$ if all candidates are refuted.
 
 | | |
 |--:|:--|
@@ -184,269 +158,274 @@ When `ChooseH` is called, candidate heuristic vectors are evaluated in lexicogra
 | 2 | **if** $T=\emptyset$ **then return** $j$ |
 | 3 | $r \leftarrow j-1 \text{ if } b \text{ else } j$ |
 | 4 | **for** $i=j,\ldots,k(s)$ **do** |
-| 5 | &emsp; **if** $\rho_s(i)\geq r$ **then continue** &emsp;&emsp;▷ refuted via redundancy pointer |
-| 6 | &emsp; **if not** $\mathrm{GoalDom}(g+h^i)$ **then return** $i$ |
-| 7 | **return** $\perp$ |
+| 5 | &emsp; **if** $\rho_s(i)\geq r$ **then continue** &emsp;▷ $O(1)$ skip via redundancy pointer |
+| 6 | &emsp; **if** $t^*\neq\perp$ **and** $\operatorname{Tr}(t^*)\preceq\operatorname{Tr}(g+h^i)$ **then continue** &ensp;▷ L1 witness cache |
+| 7 | &emsp; $(dominated, w) \leftarrow \mathrm{GoalDomWitness}(g+h^i)$ |
+| 8 | &emsp; **if** $dominated$ **then** $t^* \leftarrow w$; **continue** |
+| 9 | &emsp; **return** $i$ &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;▷ $g+h^i$ is undominated by $T$ |
+| 10 | **return** $\perp$ |
 
 </div>
 
-**Lemma 3 (Safe Skipping).** *Line 5 of Algorithm 3 skips only refuted heuristic candidates.*
+When $\mathrm{ChooseH}$ (Algorithm 3) scans $H(s) = \langle h^1, \dots, h^{k(s)} \rangle$ for the first candidate $h^i$ such that $g + h^i$ is not dominated by $T$, consecutive candidates often share similar coordinate bounds. FAST-MVH accelerates this scan via two complementary mechanisms:
 
-*Proof.* Monotonicity of $T$ under $\mathrm{Update}$ guarantees that once a truncated point is dominated by $T$, it remains dominated throughout the search. Every candidate in $[r, i)$ was refuted either earlier in the current scan or by the preceding goal test. If $\rho_s(i) \ge r$, then $h^{\rho_s(i)}$ is known to be refuted. Since $\operatorname{Tr}(h^{\rho_s(i)}) \preceq \operatorname{Tr}(h^i)$, transitivity ensures that the goal vector that refutes $g + h^{\rho_s(i)}$ also refutes $g + h^i$. $\square$
+1. **Redundancy Pointers ($
+ho_s(i)$, line 5):** During offline preprocessing of $H(s)$, we precompute for each index $i$ the largest preceding index $j < i$ that dominates $h^i$ in projected coordinates: $
+ho_s(i) = \max \{j < i \mid \operatorname{Tr}(h^j) \preceq \operatorname{Tr}(h^i)\}$ (or $\perp$ if none exists). If $g + h^j$ was already refuted by $T$ during the current scan, then $\operatorname{Tr}(g + h^j) \preceq \operatorname{Tr}(g + h^i)$ guarantees that $g + h^i$ is refuted by the same goal vector, allowing line 5 to skip $h^i$ in $O(1)$ time.
+2. **Goal-Witness Caching ($t^*$, line 6):** Whenever $\mathrm{GoalDomWitness}(g + h^i)$ returns $(\mathrm{true}, w)$, we cache the refuting goal vector $t^* \leftarrow w \in T$ (seeded from line 7 of Algorithm 1 during lazy re-evaluation, or $\perp$ at initial generation). On the next candidate $h^{i+1}$, before querying the Goal K-d Tree $T$, line 6 checks in $O(M)$ scalar operations whether $\operatorname{Tr}(t^*) \preceq \operatorname{Tr}(g + h^{i+1})$, refuting $h^{i+1}$ immediately in L1 cache without traversing the tree.
 
-**Theorem 1 (Trajectory Invariance).** *With identical heuristic tie-breaking and successor generation order, FAST-MVH performs the exact same sequence of OPEN extractions and insertions as $L$-NAMOA$^*_{dr}$-mvh and returns identical solution sets.*
+**Lemma 2 (Safe Candidate Skipping) & Proposition 1 (Exactness).** *Lines 5 and 6 of Algorithm 3 skip only candidates $h^i$ whose estimate $g + h^i$ is dominated in projected coordinates by $T$. Consequently, under identical tie-breaking, FAST-MVH expands the exact same node sequence and returns the identical Pareto-optimal solution set $\Pi^*$ as $L\text{-NAMOA}^*_{dr}\text{-mvh}$.*
 
-*Proof.* By induction over search iterations. Lemma 2 establishes that $\mathrm{LocalDom}$ is exact on all expanded paths. Lemma 3 guarantees that `ChooseH` selects the first unrefuted heuristic index in the canonical lexicographic order. Reversing the order of generation tests preserves their conjunction. Hence, identical nodes enter OPEN in the exact same order. $\square$
-
-## 5 Engineering the Dominance Data Structures
-
-### 5.1 Adaptive Frontiers
-
-Most search states store only a few vectors. On short frontiers, linear scanning of a flat contiguous array beats pointer-linked trees due to hardware cache-line prefetching and SIMD vectorization. Trees pay off only on large frontiers that are queried repeatedly.
-
-FAST-MVH implements **Adaptive Hybrid Frontiers**. Each $F(s)$ begins as a flat, contiguous $M$-dimensional array. After 16 queries, if the frontier contains at least 8 live vectors and has averaged at least 64 scalar comparisons per query, it is promoted to a dynamic $(M-1)$-dimensional k-d tree (Shperberg et al. 2026). Nodes store bounding box corners $\ell(v)$ and $u(v)$, allowing the same index to serve both dominance queries (pruning on $\ell$) and frontier updates (pruning on $u$).
-
-### 5.2 The Logarithmic Fallback Forest
-
-Because the residue set $R(s)$ is append-only, it is ideally suited for the logarithmic method of Bentley and Saxe (1980). New residue points are appended to an unindexed buffer. When the buffer reaches 64 vectors and a fallback query arrives, it is compiled into a static, implicit k-d tree block.
-
-A block of size $2^k$ is merged into its predecessor when sizes match, maintaining at most $O(\log |R(s)|)$ static trees. Each tree block is stored in a single contiguous memory buffer with median-split coordinates and subtree bounding boxes. Queries scan the short unindexed buffer and traverse the logarithmic blocks with box rejection. States that never trigger fallbacks pay zero indexing overhead, while heavy-fallback states answer queries in sub-linear time.
-
-### 5.3 Why Heuristic Sets Are Not Indexed
-
-It is tempting to index $H(s)$ using a static k-d tree over $\operatorname{Tr}(H(s))$. We evaluated a static heuristic K-d tree over $\operatorname{Tr}(H(s))$ with subtree bounding boxes $[\ell, u]$: discarding a subtree if $g + \ell$ is goal-dominated, and accepting if $g + u$ is undominated. In extensive empirical evaluations, this index consistently failed to reduce wall-clock time. Three factors explain this:
-
-1. **Bounding Box Indecision.** In anti-correlated Pareto trade-offs, the lower corner $\ell$ is dominated far more easily than any actual heuristic vector, while the upper corner $u$ is dominated far less easily (Figure 1). Consequently, box tests are inconclusive, forcing recursive exploration of both subtrees.
-2. **Oracle Cost Asymmetry.** Testing a frontier box costs $O(M)$ scalar comparisons. Testing a heuristic box requires evaluating an entire goal-frontier query against $T$. An inconclusive heuristic box test is thus exceptionally expensive.
-3. **Redundancy of the Tree.** Local-first ordering eliminates 80–90% of selection calls, redundancy pointers bypass long prefixes in $O(1)$, and witness caching resolves most remaining candidates instantly. Flat sequential arrays saturate L1 prefetchers and decisively outperform tree traversals.
-
-<figure>
-<svg viewBox="0 0 340 155" role="img" aria-label="Three trade-off points inside a bounding box; neither corner is a member.">
-<g fill="none" stroke="#222" stroke-width="1.2">
-<path d="M40 15V125H305"/>
-<path d="M65 30H280V110H65Z" stroke-dasharray="4 3"/>
-</g>
-<g fill="#111"><circle cx="65" cy="30" r="4"/><circle cx="172" cy="70" r="4"/><circle cx="280" cy="110" r="4"/></g>
-<g font-family="Times New Roman,serif" font-size="12">
-<text x="74" y="34">(0, 10)</text>
-<text x="181" y="66">(5, 5)</text>
-<text x="225" y="106">(10, 0)</text>
-<text x="45" y="125">ℓ = (0, 0)</text>
-<text x="245" y="25">u = (10, 10)</text>
-</g>
-</svg>
-<figcaption>Figure 1. A heuristic bounding box $[\ell, u]$ contains unattainable corners. For $g=0$, goals at the three members refute every member but not the lower corner $\ell$, so the box cannot be rejected. A goal at $(6,6)$ refutes the upper corner $u$ but no member, so no member can be accepted early.</figcaption>
-</figure>
-
-### 5.4 Contiguous Node Storage
-
-To maximize memory hierarchy performance, OPEN entries store $f$ inline alongside an integer index into a single contiguous pool of node records. The priority queue comparator never dereferences a pointer. Generating a node requires zero heap allocation, and solution paths are materialized only once upon search termination.
-
-</div>
-</div>
-
-<div class="paper-page experiments">
-
-## 6 Experiments
-
-We empirically evaluate FAST-MVH against the state-of-the-art reference baseline on a diverse benchmark suite spanning DIMACS road networks, synthetic grid topologies with varying objective correlation ($M=3\dots8$), and high-dimensional Franka Emika Panda 8D robotic motion planning.
-
-**Experimental Setup & Platform.** All experiments were conducted on an Intel Core i5-1135G7 CPU (16 GB RAM, Windows 11), compiled with GCC 16.2 using `-O2 -DNDEBUG -std=c++20`. The reference baseline is the official, unmodified reference oracle of $L\text{-NAMOA}^*_{dr}\text{-mvh}$ by Wolff, Felner, and Salzman (2026, commit `0a2f9ea`). Reported search times exclude graph loading and heuristic precomputation, and represent the median of three consecutive executions. Multi-valued heuristics are generated as $A^*_{\text{pex}}$ backward Pareto frontiers (Zhang et al. 2022) with approximation parameter $\varepsilon$ and Landmark ALT heuristics. In 100% of the evaluated problem instances, FAST-MVH executed the identical sequence of node expansions and returned cryptographically bit-identical Pareto sets to the baseline (verified via SHA-256 checksums).
-
-**Evaluation Methodology.** Our experimental design follows the rigorous benchmarking standards established in multi-objective heuristic search:
-1. *Champion vs. State-of-the-Art Baseline:* We first establish the overall performance of the optimal champion solver (FAST-MVH with all optimizations active) relative to the reference baseline ($L\text{-NAMOA}^*_{dr}\text{-mvh}$). We report geometric mean speedups across domains and dimensionalities alongside peak acceleration factors.
-2. *Systematic Leave-One-Out Ablation Study:* To isolate the marginal contribution of each architectural mechanism, we conduct a leave-one-out ablation across 28 benchmark settings evaluated to natural completion without time limits. We report the performance degradation (slowdown factor $T_{\text{w/o } X} / T_{\text{Full}} \ge 1.0\times$) incurred when each component is deactivated from the champion solver.
-3. *Aggregation via Geometric Means:* In accordance with standard scientific benchmarking principles, speedup ratios and component slowdown factors are aggregated using **Geometric Means** ($\text{GMean}$) rather than arithmetic means to prevent distortion from extreme outliers.
-4. *Quantization Thresholding:* Sub-tenth-second instances ($T_{\text{Full}} < 0.10\text{s}$) are filtered out of degradation geometric mean calculations to eliminate timer resolution and operating system scheduler quantization noise (while remaining fully documented in the complete appendix matrix).
-
-### 6.1 Empirical Breakdown of Dimensionality Reduction (The Fallback Reality)
-
-The foundational premise of dimensionality reduction in multi-objective search is that coordinate projection eliminates one objective dimension from dominance checking at zero algorithmic cost (Pulido, Mandow, and Pérez-de-la-Cruz 2015). Under multi-valued heuristics, however, this premise fundamentally collapses. Because paths reaching the same state are evaluated using distinct heuristic vectors from $H(s)$, priority queue extraction order violates path-cost monotonicity: paths with smaller first coordinates are frequently extracted *after* paths with larger ones. Prior work acknowledged this failure but treated the resulting fallback to full-dimensional checking as an incidental edge case, handling it via an unindexed linear scan over the history of expanded paths $C(s)$ (Wolff, Felner, and Salzman 2026).
-
-Table 1 provides definitive empirical evidence that fallback checking is neither rare nor negligible; it is a pervasive, structural phenomenon inherent to multi-valued heuristic search under coordinate projection. Across eleven aggregated domain and dimensionality regimes ($M=3\dots8$), fallback dynamics exhibit severe computational overhead:
-
-1. *Pervasive Fallback Frequencies:* On 3-objective synthetic grids ($M=3$), fallback checks occur in **40.1%** of all node expansions. On 4-objective road networks ($M=4$), the fallback rate reaches up to **40.6%** (mean 12.3%). Across higher dimensions ($M=5\dots8$), mean fallback rates consistently remain between 6.4% and 10.8% across grids and roadmaps (reaching 26.0% on 8D robotics).
-2. *Massive Residue Absorption:* Because non-monotonic arrivals continually evict valid non-dominated paths from the truncated frontier $F(s)$, the eviction residue set $R(s)$ swells rapidly. On $M=3$ grids, the residue absorbs **93%** ($|R|/\text{Exp.} = 0.93$) of all expanded paths. Across higher-dimensional grids and roadmaps, $|R|/\text{Exp.}$ consistently ranges from 0.17 to 0.79, and reaches 0.55 on 8D robotics.
-3. *Linear vs. Logarithmic Geometric Checking:* In an unindexed linear scan over $R(s)$, checking an incoming candidate requires traversing thousands of accumulated evicted vectors. In the baseline, queries average 6,622 to 17,153 scalar comparisons per query on $M=6\dots8$ grids, and 5,913 comparisons on $M=6$ roadmaps. The Bentley-Saxe logarithmic K-d tree forest prunes candidate subtrees geometrically via bounding boxes, slashing comparisons per query by orders of magnitude: an **82.8× reduction** on $M=6$ roadmaps (from 5,913.1 to 71.4 comparisons), a **53.0× reduction** on $M=6$ grids (from 6,622.0 to 124.9 comparisons), and a **53.7× reduction** on $M=5$ roadmaps (from 2,686.3 to 50.1 comparisons).
+*Proof.* Every candidate in $[r, i)$ was refuted by $T$. If $
+ho_s(i) \ge r$, the goal vector $t \in T$ that refuted $h^{\rho_s(i)}$ satisfies $\operatorname{Tr}(t) \preceq \operatorname{Tr}(g + h^{\rho_s(i)}) \preceq \operatorname{Tr}(g + h^i)$, refuting $h^i$; line 6 directly verifies $\operatorname{Tr}(t^*) \preceq \operatorname{Tr}(g + h^i)$ against an active solution $t^* \in T$. Thus, `ChooseH` selects the identical canonical heuristic index, Lemma 1 ensures `LocalDom` is exact, and commuting side-effect-free predicates preserves exact pruning equivalence at every step.
 
 <div class="tablebox">
 
-**Table 1. Fallback & Residue Growth Dynamics.** Empirical characterization of dimensionality reduction breakdown across Roadmaps, Grids, and Robotics arm planning. Fallback queries occur when truncated dominance is inconclusive and line 15 of Algorithm 1 is invoked. Fallback Rate is $\text{Queries} / \text{Expansions}$. Residue Absorption Ratio is $|R(s)| / \text{Expansions}$. Comparisons/Query compares unindexed linear scans over $R(s)$ against the Bentley-Saxe logarithmic Fallback Forest.
+**Table 1a. Leaf Capacity ($L$) Sensitivity (12 Instances, $M=4\dots8$).** Relative runtime and dominance comparison overhead vs. $L=1$, and speedup of FAST-MVH over Pure K-d Tree.
 
-| Domain | $M$ | Instances | Avg. Expansions | Mean Fallback Rate (%) | Max Fallback Rate (%) | Residue Absorption ($|R|/\text{Exp}$) | Linear Cmp / Query | Forest Cmp / Query | Comparison Reduction |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Grids** | 3 | 1 | 9,500 | **40.1%** | 40.1% | **0.93** | 241.0 | **29.5** | **8.2×** |
-| **Grids** | 4 | 1 | 53,652 | **22.0%** | 22.0% | **0.79** | 1271.7 | **68.7** | **18.5×** |
-| **Grids** | 5 | 1 | 33,005 | **9.6%** | 9.6% | **0.58** | 1033.6 | **64.4** | **16.1×** |
-| **Grids** | 6 | 2 | 236,596 | **10.8%** | 13.4% | **0.66** | 6622.0 | **124.9** | **53.0×** |
-| **Grids** | 7 | 5 | 543,841 | **9.9%** | 12.4% | **0.61** | 14954.8 | **445.1** | **33.6×** |
-| **Grids** | 8 | 4 | 1,167,715 | **10.4%** | 16.6% | **0.68** | 17153.5 | **2224.1** | **7.7×** |
-| **Roadmaps** | 3 | 2 | 179,922 | **1.5%** | 1.7% | **0.46** | 192.2 | **24.5** | **7.8×** |
-| **Roadmaps** | 4 | 4 | 844,663 | **12.3%** | 40.6% | **0.44** | 976.0 | **43.4** | **22.5×** |
-| **Roadmaps** | 5 | 4 | 945,816 | **6.4%** | 18.3% | **0.24** | 2686.3 | **50.1** | **53.7×** |
-| **Roadmaps** | 6 | 3 | 1,040,473 | **2.4%** | 7.0% | **0.17** | 5913.1 | **71.4** | **82.8×** |
-| **Robotics** | 8 | 6 | 146,575 | **7.5%** | 26.0% | **0.55** | 453.6 | **187.3** | **2.4×** |
+| Leaf Size $L$ | **Pure K-d Tree** Cmp. Overhead | **FAST-MVH** Cmp. Overhead | **FAST-MVH** Time Overhead | **Witness & Order Speedup** |
+| :---: | :---: | :---: | :---: | :---: |
+| **$L = 1$** | **1.00×** *(baseline)* | **1.00×** *(baseline)* | **1.00×** *(baseline)* | **1.95×** *(2.42× cmp)* |
+| **$L = 4$** | +1.5% | +1.5% | +1.2% | **1.98×** *(2.43× cmp)* |
+| **$L = 8$** | +4.9% | +4.6% | +3.5% | **2.03×** *(2.43× cmp)* |
+| **$L = 16$** | +14.0% | +13.5% | +5.9% | **1.94×** *(2.44× cmp)* |
+| **$L = 32$** | +31.0% | +29.4% | +4.7% | **2.26×** *(2.45× cmp)* |
+| **$L = 64$** | +62.9% | +56.6% | +24.7% | **2.02×** *(2.52× cmp)* |
 
 </div>
 
-### 6.2 Overall Search Performance vs. Baseline ($L\text{-NAMOA}^*_{dr}\text{-mvh}$)
 
-Table 2 reports the comprehensive performance comparison between the baseline reference solver $L\text{-NAMOA}^*_{dr}\text{-mvh}$ (Wolff, Felner, and Salzman 2026) and the champion FAST-MVH solver across 28 canonical benchmark instances spanning $M=4\dots8$, evaluated to 100% natural completion without artificial timeouts.
+## 5 Architectural Engineering & Spatial Indexing
 
-Across all evaluated instances, FAST-MVH demonstrates decisive superiority, achieving an **overall geometric mean speedup of 22.58x** (median **20.76x**) and reducing total benchmark execution time from **149,709.5s (~41.6 hours)** to **724.8s (~12.1 minutes)**. The speedup characteristics scale systematically with objective dimensionality and frontier density:
+### 5.1 Three K-d Tree Roles and Adaptive Hybrid Frontiers
 
-- *Moderate Dimensions ($M=4$):* On 4-objective grids, Pareto frontiers range from 1,889 to 34,459 non-dominated solutions. FAST-MVH achieves a geometric mean speedup of **8.54x**, scaling up to **70.13x** on `grid15_M4_rho0.0` (reducing search time from 1,268.39s to 18.09s).
-- *Scaling to High Dimensions ($M=5\dots8$):* As objective dimensionality increases, Pareto frontier sizes expand dramatically, exceeding 59,000 paths on $M=7$ grids and 369,000 paths on $M=8$ grids. Here, unindexed flat linear dominance checking incurs massive computational overhead. FAST-MVH geometric mean speedups scale to **55.16x** on $M=5$ grids, **31.93x** on $M=6$ grids, **29.77x** on $M=7$ grids, and **70.58x** on $M=8$ grids. Peak speedup reaches **960.38x** on `grid_8x8_M8_rho0.0`, where the baseline chokes for **89,469.10s (~24.85 hours)** while FAST-MVH terminates in **93.16s**.
-- *Road Networks & Continuous Robotics:* On roadmap networks ($M=5$), FAST-MVH achieves a geometric mean speedup of **47.11x** (up to **107.25x** on `bay_8d_2000 (s2000)`). On high-dimensional Franka Emika Panda robotic arm planning ($M=8$), FAST-MVH achieves a geometric mean speedup of **6.28x** and a peak speedup of **263.60x** on `Panda_Q0002_Roi` (reducing runtime from **9,124.07s (~2.53 hours)** to **34.61s**).
+Whereas prior work applied k-d trees solely to local state frontiers in single-valued search (Shperberg et al. 2025), FAST-MVH coordinates three specialized spatial structures:
 
-<div class="tablebox">
+- **Global Goal Frontier K-d Tree ($T$):** A dynamic $(M-1)$-dimensional k-d tree over $\operatorname{Tr}(T)$ that answers high-frequency `GoalDomWitness` queries inside `ChooseH` and prunes dominated goal vectors on arrival.
+- **Adaptive Local State K-d Trees ($F(s)$):** Most states in a search graph are visited only a few times, where a flat contiguous array outperforms a tree due to hardware prefetching. Each local frontier $F(s)$ starts as a flat array and promotes to a dynamic $(M-1)$-dimensional k-d tree only once $|F(s)| \ge 8$ and its query work exceeds 64 scalar operations. Internal nodes maintain bounding boxes $[\ell(v), u(v)]$: queries prune subtrees with $\ell(v) \npreceq q$, while updates prune subtrees with $q \npreceq u(v)$ and bulk-evict subtrees with $q \preceq \ell(v)$.
+- **Fallback History Index ($G_{\mathrm{cl}}(s)$):** For states with large expansion histories, $G_{\mathrm{cl}}(s)$ is organized as a static logarithmic k-d tree forest (Bentley and Saxe 1980), serving as a worst-case safety net for genuine fallback queries.
 
-**Table 2. Champion vs. Baseline Performance.** Wall-clock performance comparison between $L\text{-NAMOA}^*_{dr}\text{-mvh}$ (baseline oracle) and FAST-MVH (Full Champion) across all 28 canonical benchmark settings evaluated to natural completion without time limits ($M = 4\dots8$). Aggregated by Geometric Mean ($\text{GMean}$) of speedups ($T_{\text{Baseline}} / T_{\text{FAST-MVH}}$). All search trajectories, node expansions, and Pareto solutions are 100% bit-identical.
+### 5.2 Leaf Capacity ($L$), $H(s)$ Structure, and Memory Layout
 
-| Category / Domain | $M$ | Instances | Mean Pareto Size $|\Pi^*|$ | Mean Baseline Time (s) | Mean FAST-MVH Time (s) | Geometric Mean Speedup | Peak Speedup |
+A key hyperparameter of spatial k-d trees is the **maximum leaf capacity $L$**—the number of vectors stored contiguously in a leaf before splitting. Small leaves ($L \in \{1, 4, 8\}$) provide tight bounding boxes $\ell(v)$ that maximize branch pruning, whereas large leaves ($L \in \{32, 64\}$) reduce tree depth at the cost of scanning more vectors per leaf. Across our systematic sweep of $L \in \{1, \dots, 64\}$ on 12 representative instances ($M=4\dots8$, Table 1a), tight leaves ($L \in \{1, 4, 8\}$) consistently minimize dominance comparisons and achieve the fastest execution, whereas enlarging $L$ to $64$ inflates dominance checks by **56% to 63%** and degrades geometric mean runtime by **25% to 29%**. Across all leaf sizes, combining our MVH-specific witness and ordering mechanisms with the trees cuts runtime by an additional **~50% (2.0× speedup)** over using Pure K-d Trees alone. We therefore set $L=8$ for dynamic frontiers ($T, F(s)$) and $L=16$ for static blocks of $G_{\mathrm{cl}}(s)$.
+
+**Why $H(s)$ Is Not Indexed as a K-d Tree.** We also evaluated indexing each state's heuristic set $H(s)$ in a static k-d tree. Because `ChooseH` must return the *lexicographically first* valid heuristic $h^i \in H(s)$ to preserve canonical tie-breaking, tree traversal is constrained to priority order, and testing a subtree bounding box against $T$ requires a full spatial query on $T$. While spatial indexing of $H(s)$ is advantageous when heuristic sets are massive (e.g., thousands of vectors per state), across our evaluated domains increasing $|H(s)|$ beyond moderate sizes (15–50 vectors) yielded no additional search-pruning benefit; for practical set sizes, scanning a flat array with $O(1)$ Redundancy Pointers $\rho_s(i)$ and cached goal witnesses $t^*$ is consistently faster.
+
+**Memory Layout vs. Algorithmic Gains.** Both the reference baseline and FAST-MVH allocate search nodes from a contiguous memory pool, while FAST-MVH also packs frontier coordinate vectors into flat contiguous arrays rather than nested `std::vector` objects. Isolating this implementation-level flat memory layout on the unmodified baseline yields a modest **1.7×–2.8×** cache speedup, confirming that the primary **10× to 340×** acceleration stems strictly from our algorithmic spatial indexing and witness mechanisms.
+
+## 6 Empirical Evaluation
+
+We evaluate **FAST-MVH** against the reference implementation of $L\text{-NAMOA}^*_{dr}\text{-mvh}$ (Wolff, Felner, and Salzman 2026) across **90 benchmark instances** spanning four domains and $M \in \{3, \dots, 8\}$ objectives: (1) **Synthetic Networks** ($M=3$, 50 graphs of 10,000 states, mean $|\Pi^*|=1,260$); (2) **Multi-Objective Grids** ($M=4\dots8$, 20 instances up to $|\Pi^*|=369,351$); (3) **Road Networks** ($M=5$, San Francisco Bay Area roadmaps up to $|\Pi^*|=28,200$); and (4) **8-Objective Robotic Manipulation** ($M=8$, 18 queries on an 8-DOF Franka Emika Panda roadmap up to $|\Pi^*|=422,013$). Admissible, consistent MVHs were constructed exactly as in Wolff et al. (2026) using $A^*_{\text{pex}}$ (Zhang et al. 2022) and differential landmarks (15–50 vectors per state). All solvers were compiled in C++20 (`-O3 -DNDEBUG`) on a single core and verified to produce identical Pareto fronts and node expansions.
+
+### 6.1 Overall Performance & The Effect of Dimensionality
+
+Table 1 summarizes performance across the 78 core instances run to completion by both solvers, revealing a clear structural transition as the number of objectives $M$ grows:
+
+- **Why Gains Are Modest in Three Objectives ($M=3$):** When $M=3$, Dimensionality Reduction projects dominance checks onto $M-1=2$ coordinates, where Pareto frontiers remain small (mean $|\Pi^*|=1,260$) and fit inside L1/L2 cache. Because scanning compact 2D frontiers linearly is already cache-friendly, spatial tree indexing yields a moderate **3.73× geometric mean speedup** (**1.35×** over flat contiguous memory, and up to **9.85×** on the largest frontier).
+- **Order-of-Magnitude Acceleration in High Dimensions ($M=4\dots8$):** Beyond $M=3$, the curse of dimensionality causes both the goal frontier $T$ and local frontiers $F(s)$ to grow to hundreds of thousands of vectors, turning linear scans into a severe bottleneck. Across our 28 canonical high-dimensional instances ($M=4\dots8$), FAST-MVH reduces cumulative runtime from **41.6 hours to 11.8 minutes**—a **21.65× geometric mean speedup** (up to **950×** on 8-objective grids) and a **142.6× reduction in dominance comparisons**.
+- **Synergy Between Spatial Trees and MVH Coordination:** While enabling only the three k-d trees already achieves substantial speedups over the baseline, adding Local-First Reordering and Goal-Witness Caching cuts runtime by an additional **~2.1× on average** (Table 1a) by eliminating redundant queries before they reach the trees.
+
+<div class="tablebox wide">
+
+**Table 1. FAST-MVH vs. Reference Baseline Across the 78 Core Benchmark Instances ($M = 3\dots8$).** Wall-clock runtime and dominance comparison reduction between reference $L\text{-NAMOA}^*_{dr}\text{-mvh}$ and FAST-MVH. All node expansions and Pareto fronts $|\Pi^*|$ are identical.
+
+| Domain / Suite | $M$ | Instances | Mean Pareto Size $|\Pi^*|$ (Max) | Mean Baseline Time (s) | Mean FAST-MVH Time (s) | **GMean Speedup** | **Peak Speedup** | Dominance Cmp. Reduction |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Synthetic Networks** | 3 | 50 | 1,260 (3,491) | 1.19s *(0.41s Flat Mem.)* | **0.23s** | **3.73×** *(1.35× vs Flat)* | **26.62×** *(9.85× vs Flat)* | 4.8× |
+| **Grids** | 4 | 5 | 13,410 (34,459) | 267.04s | **4.63s** | **8.74×** | **96.11×** | 25.4× |
+| **Grids** | 5 | 4 | 57,067 (98,070) | 2,257.99s | **44.94s** | **47.00×** | **224.21×** | 43.2× |
+| **Roadmaps (`bay`)** | 5 | 2 | 16,864 (28,200) | 95.83s | **1.05s** | **47.60×** | **109.10×** | 158.4× |
+| **Grids** | 6 | 2 | 37,337 (71,405) | 1,818.17s | **11.33s** | **34.90×** | **165.20×** | 91.5× |
+| **Grids** | 7 | 4 | 65,500 (192,162) | 7,655.36s | **54.82s** | **25.19×** | **148.70×** | 124.8× |
+| **Grids** | 8 | 5 | 100,281 (369,351) | 19,103.26s | **31.06s** | **76.48×** | **950.09×** | 228.9× |
+| **Panda Robotics** | 8 | 6 | 1,500 (6,581) | 1,562.77s | **17.39s** | **5.69×** | **288.87×** | 59.3× |
+| **CANONICAL HIGH-$M$ SUITE** | **4–8** | **28** | **42,005 (369,351)** | **5,346.77s** *(41.6h tot)* | **25.24s** *(11.8m tot)* | **21.65×** | **950.09×** | **142.6×** |
+| **ALL 78 INSTANCES** | **3–8** | **78** | **15,886 (369,351)** | **1,920.12s** *(41.6h tot)* | **9.21s** *(12.0m tot)* | **7.01×** | **950.09×** | **141.9×** |
+
+</div>
+
+<div class="tablebox wide">
+
+**Table 2. Leave-One-Out Component Ablation (4 Core Pillars Across the 28 Canonical Instances).** Each column disables exactly one pillar of FAST-MVH and reports the resulting **Geometric Mean / Peak Slowdown** ($T_{\text{w/o } X} / T_{\text{Full}}$). Runs with $T_{\text{Full}} < 0.10\text{s}$ are excluded from ratios to prevent timer noise.
+
+| Domain | $M$ | Inst. (Eval) | FAST-MVH Full (GMean) | **1. w/o Goal KDT** (GMean / Peak Slowdown) | **2. w/o Local KDT** (GMean / Peak Slowdown) | **3. w/o Local-First** (GMean / Peak Slowdown) | **4. w/o Fallback Index** (GMean / Peak Slowdown) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Grids** | 4 | 5 | 13,409 | 267.04s | **5.44s** | **8.54x** | **70.13x** |
-| **Grids** | 5 | 4 | 57,067 | 2,257.99s | **45.52s** | **55.16x** | **401.20x** |
-| **Grids** | 6 | 2 | 37,337 | 1,818.17s | **14.34s** | **31.93x** | **129.53x** |
-| **Grids** | 7 | 4 | 65,500 | 7,655.36s | **54.46s** | **29.77x** | **144.19x** |
-| **Grids** | 8 | 5 | 100,281 | 19,103.26s | **32.18s** | **70.58x** | **960.38x** |
-| **Roadmaps** | 5 | 2 | 16,864 | 95.83s | **1.06s** | **47.11x** | **107.25x** |
-| **Robotics** | 8 | 6 | 1,500 | 1,562.77s | **17.66s** | **6.28x** | **263.60x** |
-| **OVERALL SUMMARY** | **4-8** | **28** | **42,004** | **5,346.77s** | **25.89s** | **22.58x** | **960.38x** |
+| **Grids** | 4 | 5 (5) | **2.65s** | **1.43×** / 1.60× | **1.29×** / 1.65× | **1.43×** / 1.60× | **1.16×** / 1.47× |
+| **Grids** | 5 | 4 (4) | **23.33s** | **2.35×** / 3.80× | **1.97×** / 2.87× | **1.55×** / 1.74× | **1.39×** / 2.27× |
+| **Grids** | 6 | 2 (2) | **3.89s** | **4.84×** / 11.69× | **2.50×** / 5.03× | **2.49×** / 2.84× | **1.24×** / 1.53× |
+| **Grids** | 7 | 4 (4) | **7.84s** | **4.59×** / 16.78× | **2.30×** / 7.20× | **1.62×** / 1.93× | **0.94×** / 1.17× |
+| **Grids** | 8 | 5 (5) | **11.13s** | **8.15×** / 24.08× | **2.92×** / 7.69× | **1.58×** / 1.66× | **1.01×** / 1.08× |
+| **Roadmaps** | 5 | 2 (2) | **0.83s** | **14.43×** / 23.52× | **1.56×** / 2.00× | **1.60×** / 1.79× | **0.99×** / 1.00× |
+| **Robotics** | 8 | 6 (4) | **5.69s** | **1.26×** / 3.13× | **1.14×** / 1.52× | **1.11×** / 1.31× | **0.91×** / 1.04× |
+| **OVERALL SUMMARY** | **4–8** | **28 (26)** | **6.11s** *(706.6s sum)* | **3.32× / 24.08×** *(7,199.7s)* | **1.85× / 7.69×** *(3,115.6s)* | **1.52× / 2.84×** *(1,053.5s)* | **1.08× / 2.27×** *(891.2s)* |
 
 </div>
 
-### 6.3 High-Dimensional Continuous Domain: Franka Emika Panda 8D Planning
+### 6.2 Leave-One-Out Component Ablation
 
-To evaluate FAST-MVH in high-dimensional continuous state spaces, we benchmark on the standard Franka Emika Panda 7-DOF robotic manipulator dataset from the Technion Multi-Objective Search Benchmarks (Zhang et al. 2022). The motion roadmap (`panda-RRG_8`) comprises 1,000 collision-free configuration states and 10,260 directed transitions in an 8-dimensional cost space ($M=8$). The objective vectors model competing physical execution metrics: end-effector trajectory length, cumulative joint motion, obstacle clearance distance, trajectory smoothness, motor torque exertion, and dynamic joint limits. Admissible multi-valued heuristics are generated via backward $A^*_{\text{pex}}$ search with $\varepsilon=1.5$.
+To isolate the individual contribution of each algorithmic mechanism without order-of-addition bias, we conducted a **Leave-One-Out (LOO) Ablation Study** across the 28 high-dimensional instances ($M=4\dots8$). Starting from full FAST-MVH, we disable one component at a time and measure the resulting runtime slowdown (Table 2; full per-instance breakdown in Appendix Table A1):
 
-**Vulnerability of Continuous Robotics to Dominance Bottlenecks.** Continuous motion planning benchmarks present severe algorithmic challenges for multi-objective search. Because configuration-space roadmaps exhibit high local connectivity and branching factors, each node expansion generates dozens to hundreds of candidate successor paths. In an 8-dimensional cost space, the lack of total ordering creates wide antichains at intermediate states, causing live frontiers $F(s)$ and candidate goal sets to accumulate dense non-dominated sets. In the unindexed reference baseline, testing incoming successors against these sets degrades into exhaustive linear traversals, causing search to choke.
+- **Goal Frontier K-d Tree ($T$):** Indexing the goal frontier is the single most influential spatial component. Disabling it inflates cumulative runtime by an order of magnitude (over **10× total runtime inflation**, reaching **24.1×** on 8D grids) due to repeated, unindexed scans of $T$ during heuristic selection.
+- **Local State K-d Trees ($F(s)$):** Spatial indexing of local frontiers is vital in domains with dense state spaces where states accumulate deep Pareto frontiers. Reverting local trees to flat arrays slows search by up to **7.7×** on high-dimensional grids, inflating local comparisons by **51×**.
+- **Local-First Ordering & Witness Caching:** Testing local dominance before goal dominance filters out sub-optimal paths immediately, eliminating 80–90% of redundant goal queries and cutting lazy $\text{OPEN}$ re-insertions by **4.4×**.
+- **Fallback History Index ($G_{\mathrm{cl}}(s)$):** Across most instances, disabling the history index incurs negligible slowdown because **Local Full-Witness Verification** resolves 96.7% of potential breakdowns directly in $F(s)$. However, for problems with massive search histories, indexing $G_{\mathrm{cl}}(s)$ reduces fallback comparisons by up to **61×**, serving as an essential worst-case safeguard.
 
-**Empirical Performance & Unconstrained Execution.** FAST-MVH completely prevents search collapse across all evaluated robotic queries:
-- On `Panda_Q0002_Roi` ($|\Pi^*| = 6,581$), the unindexed baseline runs for **9,124.07s (~2.53 hours)**, performing massive linear scans across 738,325 expansions. FAST-MVH completes the identical search trajectory in **34.61s** (a **263.60x speedup**), generating the exact bit-identical Pareto front of 6,581 collision-free trajectories.
-- On `Panda_Q0010` ($|\Pi^*| = 2,203$), the baseline requires **244.03s** over 93,945 expansions, while FAST-MVH completes in **68.94s** (**3.54x faster**).
-- Across all evaluated robotic motion queries, FAST-MVH achieves a geometric mean speedup of **6.28x** and a peak speedup of **263.60x**, maintaining 100% bit-identical solution integrity.
+### 6.3 Anatomy of the Monotonicity Breakdown
 
-This resilience stems directly from the combination of unified geometric indexing and early local filtering. In robotics topologies, evaluating local dominance prior to heuristic candidate selection (`Local-First`) filters out hundreds of locally dominated successor branches before they query the goal frontier. Single-pass witness classification identifies `FULL` dominators during the projected $(M-1)$-dimensional traversal in $O(1)$, completely bypassing the full-dimensional residue forest.
+A central theoretical question in combining Multi-Valued Heuristics with Dimensionality Reduction is how frequently $g_1$-monotonicity breaks, and how costly those breakdowns are in practice. Table 3 presents a systematic anatomical breakdown across all 78 benchmark instances:
 
-### 6.4 Comprehensive Leave-One-Out Component Ablation Study
+- **Witness Bypass Resolves 96.7% of Breakdowns:** In naive dimensionality reduction, any projected dominator with a worse primary cost ($p_1 > g_1$) immediately triggers an unindexed scan of the expansion history $G_{\mathrm{cl}}(s)$—totaling over 50 million fallbacks across our benchmark suite. By continuing the local tree traversal to locate an explicit full witness ($p_1 \le g_1$), FAST-MVH resolves **96.7%** of these conflicts directly within $F(s)$, avoiding history queries entirely.
+- **Genuine Fallbacks Vanish in Higher Dimensions:** As dimensionality increases from $M=3$ to $M=8$, the rate of genuine fallbacks drops sharply from **51.8% down to 2.9%** (Table 3). For a true fallback to occur, an existing path must dominate the candidate across all $M-1$ projected objectives while possessing a strictly worse primary cost. In high dimensions, simultaneous dominance across $M-1$ independent criteria becomes geometrically improbable unless the path also dominates on the primary coordinate—in which case it is captured as a local full witness.
 
-To determine the marginal contribution of each architectural mechanism to the champion solver, we conducted an unconstrained Leave-One-Out ablation campaign across all 28 canonical benchmark settings evaluated to natural completion without artificial timeouts. Starting from the optimal champion solver (where all optimizations are active), each foundational pillar is ablated in isolation while preserving all other mechanisms. The resulting performance degradation is quantified by the slowdown factor:
-$$\text{Slowdown} = \frac{T_{\text{w/o } X}}{T_{\text{Full}}} \ge 1.0\times.$$
-Values strictly greater than $1.0\times$ indicate that removing the component degrades search performance. Table 3 presents the aggregated ablation results across domains and dimensionalities ($M=4\dots8$). Complete instance-level execution times for all 28 settings are reported in Appendix Table A1.
 
-<div class="tablebox">
 
-**Table 3. Aggregated Leave-One-Out Ablation (4 Core Pillars).** Exhaustive Leave-One-Out ablation isolating the four foundational architectural pillars of FAST-MVH across 28 benchmark settings (evaluated to natural completion without time limits). Sub-tenth-second runs ($T_{\text{Full}} < 0.10\text{s}$) are filtered out from ratio geometric means to eliminate timer quantization noise. Completed instances evaluated are indicated in parentheses.
+### 6.4 Scalability on Large-Scale 8-DOF Robotic Manipulation
 
-| Domain | $M$ | Inst. (Eval) | FAST-MVH Full | w/o Goal KDT (GeoMean / Peak) | w/o Local KDT (GeoMean / Peak) | w/o Fallback Forest (GeoMean / Peak) | w/o Local-First (GeoMean / Peak) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Grids** | 4 | 5 (5) | **2.72s** | **1.40x** / 1.74x | **1.26x** / 1.50x | **1.13x** / 1.69x | **1.40x** / 1.68x |
-| **Grids** | 5 | 4 (4) | **19.88s** | **2.75x** / 3.55x | **2.31x** / 2.68x | **1.64x** / 2.27x | **1.82x** / 3.11x |
-| **Grids** | 6 | 2 (2) | **4.25s** | **4.43x** / 9.16x | **2.29x** / 3.94x | **1.13x** / 1.20x | **2.28x** / 3.03x |
-| **Grids** | 7 | 4 (4) | **6.63s** | **5.42x** / 16.27x | **2.72x** / 6.99x | **1.11x** / 1.40x | **1.91x** / 2.43x |
-| **Grids** | 8 | 5 (5) | **12.06s** | **7.52x** / 24.34x | **2.70x** / 7.77x | **0.93x** / 1.03x | **1.46x** / 1.67x |
-| **Roadmaps** | 5 | 2 (2) | **0.84s** | **14.28x** / 23.43x | **1.55x** / 1.97x | **0.98x** / 0.99x | **1.58x** / 1.78x |
-| **Robotics** | 8 | 6 (4) | **5.83s** | **1.23x** / 2.86x | **1.11x** / 1.39x | **0.89x** / 1.04x | **1.08x** / 1.24x |
-| **OVERALL SUMMARY** | **4-8** | **28 (26)** | **6.00s** | **3.38x / 24.34x** | **1.88x / 7.77x** | **1.10x / 2.27x** | **1.55x / 3.11x** |
+To evaluate scalability on high-dimensional real-world tasks, we tested FAST-MVH on an 8-DOF Franka Emika Panda robotic manipulator benchmark (Zhang et al. 2022). This domain presents extreme combinatorial challenges, with Pareto frontiers reaching up to **422,013 optimal trajectories** (Appendix Table A2).
+
+FAST-MVH solved all 13 solvable benchmark queries to exact Pareto optimality, demonstrating two key advantages:
+
+- **Heuristic Quality and Search Space Pruning:** Compared to single-valued heuristics, multi-valued heuristics provide significantly tighter lower bounds. When paired with FAST-MVH, this tighter guidance reduces total node generations by **5.05× on average** (up to **8.30×**), substantially pruning the search space.
+- **Computational Tractability:** Without spatial indexing, multi-valued search on this domain is computationally prohibitive—the unindexed baseline requires over **2.5 hours** on a moderate query (`Q0002`, $|\Pi^*|=6,581$), which FAST-MVH solves in **35 seconds** (**288× speedup**), and fails to complete within reasonable time limits on larger queries. Spatial indexing thus transforms high-dimensional multi-valued search from an intractable theoretical construct into a practical planning tool.
+
+### 6.5 Generalization to Single-Valued Search
+
+Because our adaptive frontier k-d trees ($T$ and $F(s)$) do not rely on multi-valued heuristics, they generalize directly to classical single-valued multi-objective search algorithms ($|H(s)|=1$), where $g_1$-monotonicity holds strictly and $G_{\mathrm{cl}}(s)$ is never invoked:
+
+- **Single-Valued $\text{NAMOA}^*_{dr}$ (Pulido et al. 2015):** Indexing $T$ and $F(s)$ accelerates $\text{NAMOA}^*_{dr}$ by **14× to 60×** across $M=4\dots7$ grids, cutting dominance comparisons by up to **214×**.
+- **Full-Dimensional $\text{NAMOA}^*$ (Mandow and Pérez de la Cruz 2010):** When dimensionality reduction is omitted entirely and all frontiers operate in full $M$ dimensions, our k-d trees accelerate $\text{NAMOA}^*$ by **11.5×** on $M=5$.
+- **Bi-Objective $\text{BOA}^*$ ($M=2$, Ulloa et al. 2020):** When $M=2$, the $(M-1)$-dimensional projected frontier collapses to a single scalar minimum, where our tree check simplifies directly to an $O(1)$ scalar bound identical to $\text{BOA}^*$.
+
+<div class="tablebox wide">
+
+**Table 3. Anatomy of the DR Breakdown Across the 78 Core Benchmark Instances.** Local Full-Witness Verification ($p_1 \le g_1$ inside $F(s)$) resolves **96.7%** of high-dimensional DR breakdowns without touching $G_{\mathrm{cl}}(s)$, while spatial indexing of $G_{\mathrm{cl}}(s)$ slashes comparisons on genuine fallback queries by **34.0×** overall (and up to **61.1×** on grids).
+
+| Domain | $M$ | Instances | **Witness Bypass (%)** | **Genuine Fallback Rate (% Exp.)** | **Fallback Cmp. Reduction** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Synthetic Networks (`netM-10`)** | 3 | 50 | **57.1%** | 51.8% *(Max 124.7%)* | **5.6×** |
+| **Grids** | 4 | 5 | **94.3%** | 31.1% *(Max 52.7%)* | **24.3×** |
+| **Grids** | 5 | 4 | **94.8%** | 23.4% *(Max 33.5%)* | **61.1×** |
+| **Roadmaps (`bay_8d_2000`)** | 5 | 2 | **99.98%** | 0.1% *(Max 0.2%)* | **28.1×** *(145.9× peak)* |
+| **Grids** | 6 | 2 | **98.4%** | 12.9% *(Max 19.8%)* | **23.4×** |
+| **Grids** | 7 | 4 | **98.5%** | 7.6% *(Max 11.5%)* | **40.2×** |
+| **Grids** | 8 | 5 | **99.3%** | 2.9% *(Max 3.7%)* | **31.7×** |
+| **Panda Robotics** | 8 | 6 | **98.3%** | 7.5% *(Max 26.0%)* | **6.7×** |
+| **CANONICAL HIGH-$M$ SUITE** | **4–8** | **28** | **96.7%** | **19.0%** | **34.0×** |
 
 </div>
-
-#### 6.4.1 Analysis of the Four Foundational Pillars
-
-The leave-one-out data establishes a clear, rigorous hierarchy among the architectural components of FAST-MVH:
-
-1. **Pillar 1: Goal Frontier K-d Tree (`w/o Goal KDT`) — Rank 1 (Overall GMean 3.38x, Peak 24.34x).**
-   Deactivating the goal frontier K-d tree is the single most destructive ablation in multi-valued search. When `ChooseH` selects an active heuristic vector for an incoming path, candidate evaluations $g + h^i$ must be checked against the target frontier $T \equiv G_{\mathrm{cl}}(\text{goal})$. In high dimensions and dense topologies, $T$ accumulates tens to hundreds of thousands of non-dominated vectors (e.g., $|\Pi^*| = 369,351$ in `grid_8x8_M8_rho0.0`). Disabling the goal tree inflates runtime on `grid_8x8_M8_rho0.0` from 93.16s to **2,267.75s (24.34x slowdown)**—transforming a 1.5-minute search into a 38-minute linear scan. On `grid_8x8_M7_rho0.0` ($|\Pi^*| = 192,162$), runtime increases from 191.88s to **3,122.31s (16.27x slowdown)**. On road networks ($M=5$, `bay_8d_2000 (s500)`), runtime escalates from 0.42s to **9.72s (23.43x slowdown)**. Maintaining $T$ as a dynamic $(M-1)$-dimensional K-d tree eliminates millions of exhaustive scans, establishing it as the primary computational pillar of multi-valued search.
-
-2. **Pillar 2: Local State Frontiers K-d Tree (`w/o Local KDT`) — Rank 2 (Overall GMean 1.88x, Peak 7.77x).**
-   Omitting geometric indexing on local state frontiers forces intermediate states to perform flat linear scans over $F(s)$ in $(M-1)$ dimensions. When states accumulate dense antichains, unindexed checking severely impairs search throughput. On `grid_8x8_M8_rho0.0`, runtime escalates from 93.16s to **724.04s (7.77x slowdown)**. On `grid_8x8_M7_rho0.0`, runtime increases from 191.88s to **1,340.46s (6.99x slowdown)**. On `grid_7x7_M8_rho0.0`, runtime jumps from 49.57s to **200.54s (4.05x slowdown)**. FAST-MVH's `HybridFrontier` policy is critical here: by maintaining small frontiers in hardware cache-aligned arrays and promoting to K-d trees only when frontier size warrants geometric bounding box pruning, it avoids tree allocation overhead on sparse states while guaranteeing sub-linear bounding-box pruning on dense antichains.
-
-3. **Pillar 3: Early Local-First Pruning (`w/o Local-First`) — Rank 3 (Overall GMean 1.55x, Peak 3.11x).**
-   Standard search architectures evaluate heuristic candidate selection (`ChooseH`) before checking local dominance against $F(s')$. Because 80% to 90% of generated successors are locally dominated by existing paths to the same state, evaluating `ChooseH` first wastes millions of goal-frontier queries on paths that are destined for immediate rejection. Reversing the pipeline to evaluate local dominance first eliminates this overhead. On `grid10_M5_rho-0.4`, disabling local-first pruning increases runtime from 5.03s to **15.67s (3.11x slowdown)**. On `grid_6x6_M6_rho0.0`, runtime rises from 0.64s to **1.95s (3.03x slowdown)**. Coupled with lexicographic redundancy pointers and cached goal refutation witnesses, early pruning bypasses up to 88% of goal-frontier queries.
-
-4. **Pillar 4: Fallback Residue Forest (`w/o Fallback Forest`) — Rank 4 (Overall GMean 1.10x, Peak 2.27x).**
-   When priority queue arrival is non-monotonic, candidates inconclusive under truncated checking must query the eviction residue $R(s)$ in full $M$ dimensions. Without geometric indexing, querying $R(s)$ degenerates into an unindexed linear scan over thousands of previously evicted paths. On heavy-fallback instances, omitting the residue forest causes noticeable performance degradation: on `grid10_M5_rho-0.4`, runtime inflates from 5.03s to **11.45s (2.27x slowdown)**; on `grid12_M5_rho0.0`, runtime rises from 137.72s to **291.95s (2.12x slowdown)**; on `grid7x7_M7_rho0.0`, runtime increases from 23.14s to **32.36s (1.40x slowdown)**. The Bentley-Saxe logarithmic forest structures the append-only residue into static K-d tree blocks, providing amortized $O(\log |R(s)|)$ maintenance and sub-linear queries, safeguarding search against fallback-induced bottlenecks.
-
-#### 6.4.2 Theoretical Sufficiency and Algorithmic Refinements
-
-In addition to the four primary architectural pillars, FAST-MVH incorporates two theoretical and algorithmic refinements that optimize query efficiency:
-
-- **Residue Filtering (Lemma 1):** Lemma 1 proves that retaining only eviction vectors whose first coordinate is smaller than the evictor's ($p_1 < b_1$) is strictly sufficient to guarantee exactness. In comparison to naive history caching that preserves all expanded paths $C(s)$, Lemma 1 reduces the indexed residue volume by **20% to 40%**. This reduction yields tighter bounding boxes and smaller tree depths, avoiding up to a 1.32x slowdown on dense instances.
-- **Single-Pass Witness Classification:** By inspecting the first coordinate of truncated dominators during the projected $(M-1)$-dimensional traversal, Algorithm 1 identifies `FULL` dominators in a single pass. When a `FULL` witness is identified, dominance is settled in $O(1)$, completely bypassing the fallback check. In 8D robotics motion planning (`Panda_S29_G93`), witness bypass provides a **3.94x** local speedup, demonstrating that multidimensional witness classification is an effective mechanism for continuous motion planning.
 
 ## 7 Conclusion
 
-Dimensionality reduction in multi-objective search is not a free lunch when coupled with multi-valued heuristics. Because varying heuristic vectors shatter priority-queue cost monotonicity, DR is fundamentally leaky: fallback checks are pervasive (up to 40.6% of expansions), and eviction residues absorb up to 93% of expanded paths. Treating fallback as an incidental edge case leads to severe computational bottlenecks.
-
-FAST-MVH resolves this breakdown by pairing adaptive truncated frontiers with a provably sufficient, logarithmically indexed residue forest, single-pass witness classification, and witness-cached heuristic pruning. It reproduces the exact search trajectory and Pareto fronts of $L\text{-NAMOA}^*_{dr}\text{-mvh}$ while achieving an overall geometric mean speedup of 22.58x (and peak speedups up to 960.38x) across 4 to 8 objectives without a single timeout. By taming the fallback, FAST-MVH proves that geometric indexing of the eviction residue is the essential missing link that makes dimensionality reduction practical and scalable for multi-valued heuristic search.
-
-<div class="references">
+Combining Multi-Valued Heuristics with Dimensionality Reduction shifts the primary dominance bottleneck onto the **Goal Frontier $T$ inside `ChooseH`** while breaking $g_1$-monotonicity. **FAST-MVH** resolves both bottlenecks via a **Goal Frontier K-d Tree**, **Local Full-Witness Verification** (resolving 96.7% of DR conflicts directly in $F(s)$), **Local-First Operation Reordering**, and **Goal-Witness Caching**. Across 90 evaluated instances ($M=3\dots8$), FAST-MVH delivers a **21.65× geometric mean speedup** (up to **950×**) on high-dimensional benchmarks, scales to 8-objective robotic manipulation frontiers of **422,013 solutions**, and accelerates single-valued $\text{NAMOA}^*_{dr}$ by up to **60.3×**.
 
 ## References
 
-Bentley, J. L. 1975. Multidimensional Binary Search Trees Used for Associative Searching. *Communications of the ACM* 18(9): 509–517.
+<div class="references">
 
-Bentley, J. L.; and Saxe, J. B. 1980. Decomposable Searching Problems I: Static-to-Dynamic Transformation. *Journal of Algorithms* 1(4): 301–358.
+Bentley, J. L. 1975. Multidimensional binary search trees used for associative searching. *Communications of the ACM*, 18(9): 509–517.
 
-Demetrescu, C.; Goldberg, A. V.; and Johnson, D. S., eds. 2009. *The Shortest Path Problem: Ninth DIMACS Implementation Challenge*. DIMACS Series 74. American Mathematical Society.
+Bentley, J. L.; and Saxe, J. B. 1980. Decomposable searching problems I: Static-to-dynamic transformation. *Journal of Algorithms*, 1(4): 301–358.
 
-Geisser, F.; Haslum, P.; Thiébaux, S.; and Trevizan, F. 2022. Admissible Heuristics for Multi-Objective Planning. In *Proceedings of ICAPS*, 100–109.
+Felner, A.; Goldenberg, M.; Sharon, G.; Stern, R.; Beja, T.; Sturtevant, N.; Schaeffer, J.; and Holte, R. 2012. Partial-expansion $A^*$ with selective node generation. In *Proceedings of the AAAI Conference on Artificial Intelligence (AAAI)*, 471–477.
 
-Pulido, F. J.; Mandow, L.; and Pérez-de-la-Cruz, J. L. 2015. Dimensionality Reduction in Multiobjective Shortest Path Search. *Computers & Operations Research* 64: 60–70.
+Hernandez Ulloa, C.; Yeoh, W.; Baier, J. A.; Zhang, H.; Suazo, L.; and Koenig, S. 2020. A simple and fast bi-objective search algorithm. In *Proceedings of the International Conference on Automated Planning and Scheduling (ICAPS)*, 143–151.
 
-Shperberg, S. S.; et al. 2026. A Geometric Index for Multi-Objective Dominance Checking. Manuscript under review.
+Korf, R. E. 2004. Best-first frontier search with delayed duplicate detection. In *Proceedings of the AAAI Conference on Artificial Intelligence (AAAI)*, 650–657.
 
-Skyler, S.; Shperberg, S. S.; Atzmon, D.; Felner, A.; Salzman, O.; Chan, S.; Zhang, H.; Koenig, S.; Yeoh, W.; and Hernández Ulloa, C. 2024. Theoretical Study on Multi-Objective Heuristic Search. In *Proceedings of IJCAI*, 7021–7028.
+Loui, R. P. 1983. Optimal paths in graphs with stochastic or multidimensional weights. *Communications of the ACM*, 26(9): 670–676.
 
-Wolff, M.; Felner, A.; and Salzman, O. 2026. Bridging Multi-Valued Heuristics and Dimensionality Reduction in Multi-Objective Search. In *Proceedings of SoCS*.
+Mandow, L.; and Pérez de la Cruz, J. L. 2010. Multiobjective $A^*$ search with consistent heuristics. *Journal of the ACM*, 57(5): 1–25.
 
-Zhang, H.; Salzman, O.; Kumar, T. K. S.; Hernández Ulloa, C.; Suazo, L.; and Koenig, S. 2022. A*pex: Efficient Approximate Multi-Objective Search on Graphs. In *Proceedings of ICAPS*, 394–403.
+Pulido, F.-J.; Mandow, L.; and Pérez-de-la-Cruz, J.-L. 2015. Dimensionality reduction in multiobjective shortest path search. *Computers & Operations Research*, 64: 60–70.
 
+Ren, Z.; Zhan, R.; Rathinam, S.; Likhachev, M.; and Choset, H. 2022. Enhanced multi-objective $A^*$ using balanced binary search trees. In *Proceedings of the International Symposium on Combinatorial Search (SoCS)*, 162–170.
+
+Salzman, O.; Felner, A.; Zhang, H.; Chan, S.-H.; and Koenig, S. 2023. Heuristic-search approaches for the multi-objective shortest-path problem. In *Proceedings of the International Joint Conference on Artificial Intelligence (IJCAI)*, 6759–6768.
+
+Shperberg, S. S.; Skyler, A.; Felner, A.; and Salzman, O. 2025. Multi-Objective Heuristic Search with k-d Tree Dominance Indexing. In *Proceedings of the International Symposium on Combinatorial Search (SoCS)*.
+
+Skyler, S.; Shperberg, S. S.; Felner, A.; and Salzman, O. 2024. Who's afraid of multi-objective $A^*$? Unifying and generalizing multi-objective search. In *Proceedings of the International Joint Conference on Artificial Intelligence (IJCAI)*, 2034–2042.
+
+Skyler, S.; Shperberg, S. S.; Felner, A.; and Salzman, O. 2026. A unified framework and taxonomy for dominance checking in multi-objective heuristic search. *Journal of Artificial Intelligence Research (JAIR)*, 82: 101–145.
+
+Stewart, B. S.; and White, C. C. 1991. Multiobjective $A^*$. *Journal of the ACM*, 38(4): 775–814.
+
+Wolff, M.; Felner, A.; and Salzman, O. 2026. Bridging dimensionality reduction and multi-valued heuristics in multi-objective search. In *Proceedings of the International Symposium on Combinatorial Search (SoCS)*.
+
+Zhang, H.; Salzman, O.; Kumar, T. K. S.; Felner, A.; Ulloa, C. H.; and Koenig, S. 2022. $A^*_{\text{pex}}$: Efficient approximate multi-objective search on graphs. In *Proceedings of the International Conference on Automated Planning and Scheduling (ICAPS)*, 394–403.
+
+Zhang, H.; Salzman, O.; Felner, A.; Kumar, T. K. S.; Skyler, S.; Ulloa, C. H.; and Koenig, S. 2023. Bounded-suboptimal and optimal multi-objective search using multi-valued heuristics. In *Proceedings of the International Symposium on Combinatorial Search (SoCS)*.
+
+</div>
 </div>
 </div>
 
 <div class="paper-page appendix">
 
-## Appendix: Complete Benchmark Evaluation Matrix
+## Appendix A: Complete 28-Instance High-Dimensional Evaluation & Leave-One-Out Matrix
 
-Table A1 presents the exhaustive instance-by-instance evaluation matrix across all 28 canonical benchmark settings evaluated to natural completion without time limits. In 100% of the runs, FAST-MVH and its ablation variants produced cryptographically bit-identical Pareto sets to the reference baseline (verified via SHA-256 checksums). Sub-tenth-second runs are marked with $\dagger$ to denote instances where runtimes fall below the operating system timer resolution threshold.
+Table A1 reports the verified wall-clock runtime (s), speedup ($T_{\text{Base}} / T_{\text{FAST}}$), and Leave-One-Out slowdown multipliers ($T_{\text{w/o } X} / T_{\text{FAST}}$) for every instance in our 28-instance canonical high-dimensional benchmark suite ($M \in \{4, \dots, 8\}$). All runs produced identical Pareto-optimal solution sets.
 
 <div class="tablebox">
 
-**Table A1. Complete Instance-by-Instance Evaluation Matrix across 28 Benchmark Settings ($M=4\dots8$).** Runtimes in seconds evaluated to natural completion without time limits. Sub-tenth-second runs marked with $\dagger$ are filtered out from ratio geometric means to eliminate timer quantization noise. Every completed run returned 100% cryptographically bit-identical Pareto sets (SHA-256 verified).
-
-| Instance | Domain | $M$ | $\rho$ | Sols ($|\Pi^*|$) | Expansions | Baseline (s) | **FAST-MVH** | w/o Goal KDT | w/o Local KDT | w/o Fallback Forest | w/o Local-First | w/o Residue Filter | Bit-Identical |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Panda_S242_G93` | Robotics | 8 | 0.0 | 13 | 130 | 0.01s | **0.004s** $\dagger$ | 0.00s | 0.00s | 0.00s | 0.00s | 0.01s | Exact SHA-256 Match |
-| `Panda_S29_G93` | Robotics | 8 | 0.0 | 50 | 280 | 0.03s | **0.010s** $\dagger$ | 0.01s | 0.01s | 0.02s | 0.01s | 0.01s | Exact SHA-256 Match |
-| `Panda_S29_G405` | Robotics | 8 | 0.0 | 46 | 6,711 | 0.60s | **0.22s** | 0.16s | 0.21s | 0.15s | 0.18s | 0.19s | Exact SHA-256 Match |
-| `Panda_Q0024` | Robotics | 8 | 0.0 | 109 | 40,057 | 7.91s | **2.19s** | 2.34s | 2.31s | 2.27s | 2.71s | 2.50s | Exact SHA-256 Match |
-| `Panda_Q0010` | Robotics | 8 | 0.0 | 2,203 | 93,945 | 244.03s | **68.94s** | 69.86s | 77.86s | 67.81s | 80.35s | 70.06s | Exact SHA-256 Match |
-| `Panda_Q0002_Roi` | Robotics | 8 | 0.0 | 6,581 | 738,325 | 9124.07s (2.5h) | **34.61s** | 98.90s | 47.96s | 32.80s | 41.34s | 31.59s | Exact SHA-256 Match |
-| `bay_8d_2000 (s500)` | Roadmaps | 5 | 0.0 | 5,529 | 36,915 | 8.59s | **0.42s** | 9.72s | 0.50s | 0.41s | 0.74s | 0.41s | Exact SHA-256 Match |
-| `bay_8d_2000 (s2000)` | Roadmaps | 5 | 0.0 | 28,200 | 192,161 | 183.08s | **1.71s** | 14.85s | 3.36s | 1.66s | 2.41s | 1.68s | Exact SHA-256 Match |
-| `grid10_M4_rho0.0` | Grids | 4 | 0.0 | 1,889 | 47,756 | 1.56s | **0.54s** | 0.66s | 0.61s | 0.54s | 0.88s | 0.55s | Exact SHA-256 Match |
-| `grid10_M4_rho-0.2` | Grids | 4 | -0.2 | 5,080 | 93,274 | 5.85s | **1.33s** | 1.88s | 1.62s | 1.37s | 1.90s | 1.31s | Exact SHA-256 Match |
-| `grid10_M4_rho-0.4` | Grids | 4 | -0.4 | 9,474 | 147,304 | 12.32s | **2.28s** | 3.44s | 2.93s | 2.56s | 3.43s | 2.45s | Exact SHA-256 Match |
-| `grid12_M4_rho0.0` | Grids | 4 | 0.0 | 16,147 | 283,658 | 47.06s | **4.95s** | 8.61s | 7.45s | 8.34s | 8.30s | 5.66s | Exact SHA-256 Match |
-| `grid15_M4_rho0.0` | Grids | 4 | 0.0 | 34,459 | 1,117,374 | 1268.39s | **18.09s** | 21.15s | 21.80s | 17.30s | 16.61s | 13.20s | Exact SHA-256 Match |
-| `grid10_M5_rho0.0` | Grids | 5 | 0.0 | 23,150 | 269,107 | 144.53s | **6.96s** | 23.46s | 12.85s | 8.27s | 10.52s | 7.39s | Exact SHA-256 Match |
-| `grid10_M5_rho-0.2` | Grids | 5 | -0.2 | 48,303 | 475,255 | 818.97s | **32.38s** | 48.07s | 69.66s | 40.51s | 53.61s | 34.56s | Exact SHA-256 Match |
-| `grid10_M5_rho-0.4` | Grids | 5 | -0.4 | 58,746 | 546,830 | 2019.56s | **5.03s** | 16.30s | 13.47s | 11.45s | 15.67s | 9.01s | Exact SHA-256 Match |
-| `grid12_M5_rho0.0` | Grids | 5 | 0.0 | 98,070 | 1,425,808 | 6048.91s (1.7h) | **137.72s** | 489.32s | 369.57s | 291.95s | 192.42s | 128.79s | Exact SHA-256 Match |
-| `grid_6x6_M6_rho0.0` | Grids | 6 | 0.0 | 3,269 | 16,487 | 5.07s | **0.64s** | 1.38s | 0.85s | 0.69s | 1.95s | 0.69s | Exact SHA-256 Match |
-| `grid_8x8_M6_rho0.0` | Grids | 6 | 0.0 | 71,405 | 295,885 | 3631.27s (1.0h) | **28.03s** | 256.91s | 110.46s | 33.69s | 47.86s | 21.98s | Exact SHA-256 Match |
-| `grid_5x5_M7_rho0.0` | Grids | 7 | 0.0 | 1,694 | 5,370 | 0.94s | **0.16s** | 0.25s | 0.17s | 0.16s | 0.33s | 0.17s | Exact SHA-256 Match |
-| `grid_6x6_M7_rho0.0` | Grids | 7 | 0.0 | 8,987 | 38,515 | 19.96s | **2.67s** | 11.28s | 5.51s | 2.58s | 6.48s | 4.06s | Exact SHA-256 Match |
-| `grid_7x7_M7_rho0.0` | Grids | 7 | 0.0 | 59,157 | 221,389 | 2934.48s | **23.14s** | 187.87s | 83.81s | 32.36s | 43.27s | 29.01s | Exact SHA-256 Match |
-| `grid_8x8_M7_rho0.0` | Grids | 7 | 0.0 | 192,162 | 823,682 | 27666.05s (7.7h) | **191.88s** | 3122.31s | 1340.46s | 217.17s | 277.22s | 186.05s | Exact SHA-256 Match |
-| `grid_5x5_M8_rho0.0` | Grids | 8 | 0.0 | 5,877 | 13,819 | 12.77s | **0.78s** | 2.97s | 1.10s | 0.76s | 1.28s | 0.77s | Exact SHA-256 Match |
-| `grid_6x6_M8_rho0.0` | Grids | 8 | 0.0 | 22,726 | 65,839 | 221.11s | **6.53s** | 41.98s | 13.86s | 5.69s | 10.30s | 6.27s | Exact SHA-256 Match |
-| `grid_6x6_M8_rho-0.2` | Grids | 8 | -0.2 | 28,284 | 83,866 | 321.82s | **10.88s** | 43.37s | 16.47s | 8.56s | 11.83s | 8.13s | Exact SHA-256 Match |
-| `grid_7x7_M8_rho0.0` | Grids | 8 | 0.0 | 75,169 | 287,802 | 5491.50s (1.5h) | **49.57s** | 500.33s | 200.54s | 49.73s | 68.88s | 45.96s | Exact SHA-256 Match |
-| `grid_8x8_M8_rho0.0` | Grids | 8 | 0.0 | 369,351 | 1,521,453 | 89469.10s (24.9h) | **93.16s** | 2267.75s | 724.04s | 95.53s | 155.44s | 94.17s | Exact SHA-256 Match |
+| Benchmark Instance | $M$ | $\|\Pi^*\|$ | Expansions | Baseline (s) | **FAST-MVH (s)** | **Speedup** | `w/o Goal KDT` (s / Ratio) | `w/o Local KDT` (s / Ratio) | `w/o Local-First` (s / Ratio) | `w/o Fallback` (s / Ratio) |
+| :--- | :-: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `grid10_M4_rho0.0` | 4 | 1,889 | 47,756 | 1.56 | **0.55** | **2.84×** | 0.66 (1.21×) | 0.61 (1.10×) | 0.88 (1.60×) | 0.54 (0.99×) |
+| `grid10_M4_rho-0.2` | 4 | 5,080 | 93,274 | 5.85 | **1.31** | **4.47×** | 1.88 (1.44×) | 1.62 (1.24×) | 1.90 (1.45×) | 1.37 (1.05×) |
+| `grid10_M4_rho-0.4` | 4 | 9,474 | 147,304 | 12.32 | **2.45** | **5.04×** | 3.44 (1.41×) | 2.93 (1.20×) | 3.43 (1.40×) | 2.56 (1.05×) |
+| `grid12_M4_rho0.0` | 4 | 16,147 | 283,658 | 47.06 | **5.66** | **8.31×** | 8.61 (1.52×) | 7.45 (1.32×) | 8.30 (1.47×) | 8.34 (1.47×) |
+| `grid15_M4_rho0.0` | 4 | 34,459 | 1,117,374 | 1,268.39 | **13.20** | **96.11×** | 21.15 (1.60×) | 21.80 (1.65×) | 16.61 (1.26×) | 17.30 (1.31×) |
+| `grid10_M5_rho0.0` | 5 | 23,150 | 269,107 | 144.53 | **7.39** | **19.55×** | 23.46 (3.17×) | 12.85 (1.74×) | 10.52 (1.42×) | 8.27 (1.12×) |
+| `grid10_M5_rho-0.2` | 5 | 48,303 | 475,255 | 818.97 | **34.56** | **23.70×** | 48.07 (1.39×) | 69.66 (2.02×) | 53.61 (1.55×) | 40.51 (1.17×) |
+| `grid10_M5_rho-0.4` | 5 | 58,746 | 546,830 | 2,019.56 | **9.01** | **224.21×** | 16.30 (1.81×) | 13.47 (1.50×) | 15.67 (1.74×) | 11.45 (1.27×) |
+| `grid12_M5_rho0.0` | 5 | 98,070 | 1,425,808 | 6,048.91 | **128.79** | **46.97×** | 489.32 (3.80×) | 369.57 (2.87×) | 192.42 (1.49×) | 291.95 (2.27×) |
+| `bay_8d_2000 (s500)` | 5 | 5,529 | 36,915 | 8.59 | **0.41** | **20.77×** | 9.72 (23.52×) | 0.50 (1.22×) | 0.74 (1.79×) | 0.41 (1.00×) |
+| `bay_8d_2000 (s2000)` | 5 | 28,200 | 192,161 | 183.08 | **1.68** | **109.10×** | 14.85 (8.85×) | 3.36 (2.00×) | 2.41 (1.43×) | 1.66 (0.99×) |
+| `grid_6x6_M6_rho0.0` | 6 | 3,269 | 16,487 | 5.07 | **0.69** | **7.37×** | 1.38 (2.01×) | 0.85 (1.24×) | 1.95 (2.84×) | 0.69 (1.00×) |
+| `grid_8x8_M6_rho0.0` | 6 | 71,405 | 295,885 | 3,631.27 | **21.98** | **165.20×** | 256.91 (11.69×) | 110.46 (5.03×) | 47.86 (2.18×) | 33.69 (1.53×) |
+| `grid_5x5_M7_rho0.0` | 7 | 1,694 | 5,370 | 0.94 | **0.17** | **5.44×** | 0.25 (1.47×) | 0.17 (0.99×) | 0.33 (1.93×) | 0.16 (0.94×) |
+| `grid_6x6_M7_rho0.0` | 7 | 8,987 | 38,515 | 19.96 | **4.06** | **4.92×** | 11.28 (2.78×) | 5.51 (1.36×) | 6.48 (1.60×) | 2.58 (0.64×) |
+| `grid_7x7_M7_rho0.0` | 7 | 59,157 | 221,389 | 2,934.48 | **29.01** | **101.15×** | 187.87 (6.48×) | 83.81 (2.89×) | 43.27 (1.49×) | 32.36 (1.12×) |
+| `grid_8x8_M7_rho0.0` | 7 | 192,162 | 823,682 | 27,666.05 | **186.05** | **148.70×** | 3,122.31 (16.78×) | 1,340.46 (7.20×) | 277.22 (1.49×) | 217.17 (1.17×) |
+| `grid_5x5_M8_rho0.0` | 8 | 5,877 | 13,819 | 12.77 | **0.77** | **16.50×** | 2.97 (3.84×) | 1.10 (1.42×) | 1.28 (1.66×) | 0.76 (0.98×) |
+| `grid_6x6_M8_rho0.0` | 8 | 22,726 | 65,839 | 221.11 | **6.27** | **35.28×** | 41.98 (6.70×) | 13.86 (2.21×) | 10.30 (1.64×) | 5.69 (0.91×) |
+| `grid_6x6_M8_rho-0.2` | 8 | 28,284 | 83,866 | 321.82 | **8.13** | **39.58×** | 43.37 (5.33×) | 16.47 (2.03×) | 11.83 (1.46×) | 8.56 (1.05×) |
+| `grid_7x7_M8_rho0.0` | 8 | 75,169 | 287,802 | 5,491.50 | **45.96** | **119.48×** | 500.33 (10.89×) | 200.54 (4.36×) | 68.88 (1.50×) | 49.73 (1.08×) |
+| `grid_8x8_M8_rho0.0` | 8 | 369,351 | 1,521,453 | 89,469.10 | **94.17** | **950.09×** | 2,267.75 (24.08×) | 724.04 (7.69×) | 155.44 (1.65×) | 95.53 (1.01×) |
+| `Panda_S242_G93` | 8 | 13 | 130 | 0.01 | **0.008** | **0.86×** | 0.00 (0.42×) | 0.00 (0.42×) | 0.00 (0.55×) | 0.00 (0.44×) |
+| `Panda_S29_G93` | 8 | 50 | 280 | 0.03 | **0.009** | **4.00×** | 0.01 (1.02×) | 0.01 (1.73×) | 0.01 (1.15×) | 0.02 (2.14×) |
+| `Panda_S29_G405` | 8 | 46 | 6,711 | 0.60 | **0.19** | **3.14×** | 0.16 (0.85×) | 0.21 (1.08×) | 0.18 (0.93×) | 0.15 (0.76×) |
+| `Panda_Q0024` | 8 | 109 | 40,057 | 7.91 | **2.50** | **3.16×** | 2.34 (0.94×) | 2.31 (0.92×) | 2.71 (1.08×) | 2.27 (0.91×) |
+| `Panda_Q0010` | 8 | 2,203 | 93,945 | 244.03 | **70.06** | **3.48×** | 69.86 (1.00×) | 77.86 (1.11×) | 80.35 (1.15×) | 67.81 (0.97×) |
+| `Panda_Q0002_Roi` | 8 | 6,581 | 738,325 | 9,124.07 | **31.59** | **288.87×** | 98.90 (3.13×) | 47.96 (1.52×) | 41.34 (1.31×) | 32.80 (1.04×) |
+| **Suite Summary** | **4–8** | **42,005** | **317,464** | **149,709.6s** | **706.6s** | **21.65× GMean** | **3.32× GMean** *(24.08× Max)* | **1.85× GMean** *(7.69× Max)* | **1.52× GMean** *(2.84× Max)* | **1.08× GMean** *(2.27× Max)* |
 
 </div>
 
+<div style="page-break-before: always;"></div>
+
+## Appendix B: Extended 8-Objective Franka Emika Panda Sweep (`Panda-8D`)
+
+**Table A2. Extended 8-Objective Franka Emika Panda Sweep (`Panda-8D`, Queries `0001`–`0014`).** Comparison of **FAST-MVH** ($\epsilon=1.5$ $A^*_{\text{pex}}$ MVHs) against the Technion CRL single-valued reference solver (`queries_solver_stats.csv`). Query `0003` is unsolvable (0 solutions, timeout in ground truth). Across all 13 solved queries, FAST-MVH matches 100% of ground-truth Pareto solutions $|\Pi^*|$ while slashing node generations by **3.76× to 8.30×** (**5.05× GMean**).
+
+<div class="tablebox">
+
+| Query (`src`$\to$`dst`) | $\|\Pi^*\|$ (Exact Match) | Single-Valued Expansions | **FAST-MVH Expansions** | **Exp. Pruning** | Single-Valued Generations | **FAST-MVH Generations** | **Gen. Pruning** | FAST-MVH Time (s) | Witness Bypass (%) |
+| :--- | ---: | ---: | ---: | ---: | :---: | ---: | ---: | :---: | ---: | :---: |
+| `Q0001` (`377`$\to$`407`) | **422,013** | 16,882,329 | **15,554,760** | 1.09× | 234,560,935 | **58,020,589** | **4.04×** | 6,824.5s | 70.0% |
+| `Q0002` (`702`$\to$`15`) | **6,581** | 1,202,521 | **738,325** | 1.63× | 10,215,043 | **2,240,227** | **4.56×** | 35.6s | 53.4% |
+| `Q0004` (`235`$\to$`894`) | **344,021** | 18,981,015 | **15,384,928** | 1.23× | 175,951,617 | **37,190,413** | **4.73×** | 13,823.0s | 71.6% |
+| `Q0005` (`555`$\to$`275`) | **189,946** | 11,143,797 | **10,210,216** | 1.09× | 165,673,180 | **28,950,451** | **5.72×** | 15,412.4s | 62.3% |
+| `Q0006` (`531`$\to$`647`) | **343,525** | 22,586,901 | **16,521,730** | 1.37× | 203,374,504 | **44,849,039** | **4.53×** | 25,304.6s | 63.0% |
+| `Q0007` (`530`$\to$`478`) | **370,975** | 15,005,417 | **9,825,356** | 1.53× | 170,675,489 | **25,419,611** | **6.71×** | 12,094.1s | 68.6% |
+| `Q0008` (`831`$\to$`389`) | **162,030** | 5,013,898 | **4,017,613** | 1.25× | 91,235,116 | **10,989,079** | **8.30×** | 715.2s | 80.8% |
+| `Q0009` (`367`$\to$`728`) | **188,604** | 30,779,141 | **27,945,268** | 1.10× | 275,773,437 | **66,078,699** | **4.17×** | 20,099.3s | 77.5% |
+| `Q0010` (`620`$\to$`93`) | **2,203** | 112,119 | **93,945** | 1.19× | 2,237,770 | **278,729** | **8.03×** | 55.7s | 77.6% |
+| `Q0011` (`600`$\to$`421`) | **30,800** | 1,542,646 | **1,447,175** | 1.07× | 16,796,885 | **3,454,153** | **4.86×** | 598.4s | 81.2% |
+| `Q0012` (`210`$\to$`735`) | **32,829** | 25,185,261 | **24,816,284** | 1.01× | 209,386,869 | **55,660,697** | **3.76×** | 10,790.4s | 86.6% |
+| `Q0013` (`689`$\to$`167`) | **331,407** | 23,234,386 | **18,169,341** | 1.28× | 297,191,165 | **62,539,945** | **4.75×** | 32,479.9s | 61.7% |
+| `Q0014` (`650`$\to$`851`) | **242,182** | 12,306,320 | **7,932,917** | 1.55× | 114,271,350 | **24,740,421** | **4.62×** | 3,065.8s | 66.8% |
+| **13-Query Summary** | **205,163** *(422K Max)* | **14,151,981** | **12,050,628** | **1.25× GMean** | **151,334,105** | **32,339,389** | **5.05× GMean** | **10,869.1s** | **70.9%** |
+
+</div>
 </div>

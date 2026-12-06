@@ -1,0 +1,30 @@
+{
+  "timestamp": "2026-12-02_143452",
+  "git_commit": "48a4207",
+  "cutoff_s": 30,
+  "modes": [
+    "FAST_MVH_FULL",
+    "FAST_MVH_WITH_HKDT",
+    "KDT_GOAL_LOCAL",
+    "ONLY_GOAL_KDT",
+    "MAYA_BASELINE",
+    "ORACLE_BASELINE"
+  ],
+  "suite": [
+    {
+      "domain": "Grids",
+      "map_id": "grid_16x16_M4_rho-0.6",
+      "M": 4,
+      "queries": [
+        "diag_full"
+      ],
+      "heuristics": [
+        "apex"
+      ],
+      "k": [
+        16,
+        0
+      ]
+    }
+  ]
+}

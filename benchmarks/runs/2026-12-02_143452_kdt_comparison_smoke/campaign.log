@@ -1,0 +1,2 @@
+[KDT] Grids grid_16x16_M4_rho-0.6 M=4 q=diag_full apex K=16(max=0) | FAST=409.2ms | MAYA_FLAT=833.1ms(2.04x) | ORACLE=1938.1ms(4.74x) | mismatches=0
+[KDT] Grids grid_16x16_M4_rho-0.6 M=4 q=diag_full apex K=0(max=0) | FAST=615.3ms | MAYA_FLAT=1201.5ms(1.95x) | ORACLE=1974.2ms(3.21x) | mismatches=0

@@ -1,0 +1,14 @@
+{
+  "timestamp": "2026-11-30_235356",
+  "git_commit": "48a4207",
+  "cli_args": [
+    "--out-dir",
+    "benchmarks/runs/2026-11-30_235157_dh_deep_dive"
+  ],
+  "smoke": false,
+  "exps": [
+    "1",
+    "2",
+    "3"
+  ]
+}

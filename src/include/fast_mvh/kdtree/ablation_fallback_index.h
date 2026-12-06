@@ -14,7 +14,8 @@ namespace fast_mvh {
 template <int D>
 class AblationFallbackIndex {
 public:
-    static constexpr size_t LEAF = 8;
+    size_t leaf_size = 8;
+    explicit AblationFallbackIndex(size_t leaf = 8) : leaf_size(leaf ? leaf : 1) {}
 
     size_t size() const noexcept { return pts_.size() / D; }
 
@@ -84,7 +85,7 @@ private:
     }
 
     void arrange(size_t l, size_t r, uint32_t depth) {
-        if (r - l <= LEAF) return;
+        if (r - l <= leaf_size) return;
         const size_t mid = l + (r - l) / 2;
         const int ax = static_cast<int>(depth % D);
         std::nth_element(idx_.begin() + l, idx_.begin() + mid, idx_.begin() + r,
@@ -95,7 +96,7 @@ private:
 
     void compute_lo(size_t a, size_t b, size_t* out) {
         for (int k = 0; k < D; ++k) out[k] = std::numeric_limits<size_t>::max();
-        if (b - a <= LEAF) {
+        if (b - a <= leaf_size) {
             for (size_t i = a; i < b; ++i)
                 for (int k = 0; k < D; ++k) out[k] = std::min(out[k], pts_[i * D + k]);
             return;
@@ -117,7 +118,7 @@ private:
         st[top++] = {blk.begin, blk.end, 0};
         while (top > 0) {
             const Frame f = st[--top];
-            if (f.b - f.a <= LEAF) {
+            if (f.b - f.a <= leaf_size) {
                 for (size_t i = f.a; i < f.b; ++i) {
                     ++cmp;
                     if (le(&pts_[i * D], q)) return true;

@@ -1,0 +1,4 @@
+mode,source,target,num_solutions,num_expansion,num_generation,num_reinsertion,runtime_s,time_limit_reached,cmpchk,cmpupd,cmp_chooseh,cmp_full,num_full_dominance_check,num_good_fallback,num_bad_fallback,num_fallback_indexed,num_local_trees,goal_is_tree,instance,wall_clock
+MAYA_BASELINE,1,36,17507,55217,67233,4891,90.0074,1,514879419,125927376,1768742905,55512619,99064,1837,97227,55217,0,0,grid_6x6_M8_rho0.0,91.29769110679626
+MAYA_BASELINE,1,144,15172,274497,402517,28596,90,1,478476711,93084174,2848373719,701136078,1217057,109658,1107399,274497,0,0,grid12_M4_rho0.0,91.79854702949524
+MAYA_BASELINE,1,100,22492,260276,408673,38848,120.007,1,807299303,126817930,4390977806,428346530,998092,54119,943973,260276,0,0,grid10_M5_rho-0.4,120.34073257446289

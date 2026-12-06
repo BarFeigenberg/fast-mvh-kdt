@@ -26,6 +26,7 @@
 #include "fast_mvh/heuristic_index.h"
 #include "fast_mvh/kdtree/hybrid_frontier.h"
 
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory_resource>
@@ -38,6 +39,8 @@ public:
     fast_mvh::PromotionPolicy promotion{};   // min_size = 8, mean_scan = 64
     size_t heuristic_tree_min = std::numeric_limits<size_t>::max();  // Roi tree off by default
     size_t heuristic_leaf_size = 8;
+    uint64_t heuristic_promote_probes = 0;  // 0 = eager build, >0 = lazy HKDT promotion
+    bool use_chooseh_witness = false;       // O(1) last-dominator witness short-circuit
 
     size_t fallback_buffer = 64;  // unindexed R(s) points scanned linearly before building a K-d block
 
@@ -68,6 +71,10 @@ public:
                     SolutionSet& solutions, unsigned int time_limit = 0,
                     const std::string& solutions_file = "", const std::string& stats_file = "");
 
+    using LazyGetter = std::function<const std::vector<std::vector<size_t>>& (size_t)>;
+    void solve_lazy(const size_t& source, const size_t& target, const LazyGetter& get_h,
+                    SolutionSet& solutions, unsigned int time_limit = 0);
+
     void operator()(const size_t&, const size_t&, const Heuristic&, SolutionSet&, unsigned) override {
         std::cout << "Single-valued heuristic not supported in MVH solver." << std::endl;
     }
@@ -77,9 +84,9 @@ public:
     const std::vector<size_t> zero_cost_ = std::vector<size_t>(8, 0);  // Node::c is a reference
 
 private:
-    template <int D>
-    void run(size_t source, size_t target, const MultiValuedHeuristic& heuristic, SolutionSet& solutions,
-             unsigned int time_limit);
+    template <int D, typename GetH>
+    void run_impl(size_t source, size_t target, GetH&& get_h, SolutionSet& solutions,
+                  unsigned int time_limit);
 };
 
 #endif  // L_NAMOA_DR_MVH_FAST3_H

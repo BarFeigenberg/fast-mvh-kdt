@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-11-30_235159",
+  "git_commit": "48a4207",
+  "cli_args": [],
+  "smoke": false,
+  "exps": [
+    "1",
+    "2",
+    "3"
+  ]
+}

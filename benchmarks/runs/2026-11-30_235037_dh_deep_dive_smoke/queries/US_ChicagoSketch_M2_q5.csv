@@ -1,0 +1,6 @@
+query_id,start,goal,tier
+amort_001,364,285,medium
+amort_002,724,389,medium
+amort_003,382,728,long
+amort_004,269,500,medium
+amort_005,673,717,medium

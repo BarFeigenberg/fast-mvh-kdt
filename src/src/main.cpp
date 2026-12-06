@@ -38,6 +38,8 @@ int main(int argc, char** argv) {
             ("promote-min", po::value<size_t>()->default_value(8), "L_NAMOA_DR_MVH_FAST: min frontier size before K-d promotion")
             ("promote-scan", po::value<uint64_t>()->default_value(64), "L_NAMOA_DR_MVH_FAST: promote when mean flat scan length >= this")
             ("fb-buffer", po::value<size_t>()->default_value(64), "L_NAMOA_DR_MVH_FAST3: unindexed fallback points before building a K-d block")
+            ("h-promote-probes", po::value<uint64_t>()->default_value(0), "L_NAMOA_DR_MVH_FAST3: lazy HKDT promotion after this many failed probes (0=eager)")
+            ("h-witness", po::bool_switch()->default_value(false), "L_NAMOA_DR_MVH_FAST3: enable O(1) last-dominator witness short-circuit in CHOOSEH")
             ("fb-target", po::value<std::string>()->default_value("residue"), "Fallback target: 'residue' (R(s)) or 'history' (C(s))")
             ("fb-mode", po::value<std::string>()->default_value("forest"), "Fallback mode: 'forest' (K-d forest) or 'linear' (linear scan)");
 
@@ -152,6 +154,8 @@ int main(int argc, char** argv) {
         } else if (algorithm == "L_NAMOA_DR_MVH_FAST3") {
             L_NAMOA_DR_MVH_FAST3 solver(adj_matrix, eps);
             solver.heuristic_tree_min = vm["h-tree-min"].as<size_t>();
+            solver.heuristic_promote_probes = vm["h-promote-probes"].as<uint64_t>();
+            solver.use_chooseh_witness = vm["h-witness"].as<bool>();
             solver.promotion.min_size = vm["promote-min"].as<size_t>();
             solver.promotion.mean_scan = vm["promote-scan"].as<uint64_t>();
             solver.fallback_buffer = vm["fb-buffer"].as<size_t>();
@@ -163,6 +167,7 @@ int main(int argc, char** argv) {
                       << "\tnum_solutions=" << solutions.size()
                       << "\tnum_expansion=" << solver.num_expansion
                       << "\tnum_generation=" << solver.num_generation
+                      << "\tnum_reinsertion=" << solver.num_reinsertion
                       << "\truntime_s=" << solver.runtime / CLOCKS_PER_SEC
                       << "\ttime_limit_reached=" << solver.time_limit_reached
                       << "\tcmpchk=" << solver.cmpchk
@@ -173,6 +178,8 @@ int main(int argc, char** argv) {
                       << "\tnum_good_fallback=" << solver.num_good_fallback
                       << "\tnum_bad_fallback=" << solver.num_bad_fallback
                       << "\tnum_fallback_indexed=" << solver.num_fallback_indexed
+                      << "\tnum_heuristic_trees=" << solver.num_heuristic_trees
+                      << "\tnum_htree_nodes=" << solver.num_htree_nodes
                       << "\n";
             solutions.clear();
         } else if (algorithm == "L_NAMOA_DR_MVH_ABLATION") {

@@ -32,6 +32,7 @@ add_library(fast_mvh_lib
     src/src/solvers/l_namoa_dr_mvh_ablation.cpp
     src/src/solvers/l_namoa_dr_mvh_fast.cpp
     src/src/solvers/l_namoa_dr_mvh_kdt.cpp
+    baselines/bridging-mvh-dr/src/multivalued_heuristic/l_namoa_dr_mvh.cpp
     baselines/bridging-mvh-dr/src/parser.cpp
     baselines/bridging-mvh-dr/src/parsers/multi_valued_heuristic_parser.cpp
     baselines/bridging-mvh-dr/src/data_structures/adjacency_matrix.cpp
@@ -92,10 +93,10 @@ add_executable(measure_lineage "scratchpad/measure_lineage.cpp")
 target_include_directories(measure_lineage PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "src/include" "baselines/bridging-mvh-dr/include")
 target_link_libraries(measure_lineage fast_mvh_lib "Boost::program_options")
 
-add_executable(leave_one_out_runner "scratchpad/leave_one_out_runner.cpp")
+add_executable(leave_one_out_runner "src/src/leave_one_out_runner.cpp")
 target_include_directories(leave_one_out_runner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "src/include" "baselines/bridging-mvh-dr/include")
 target_link_libraries(leave_one_out_runner fast_mvh_lib "Boost::program_options")
 
-
-
-
+add_executable(mvh_study_runner "src/src/mvh_study_runner.cpp")
+target_include_directories(mvh_study_runner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "src/include" "baselines/bridging-mvh-dr/include")
+target_link_libraries(mvh_study_runner fast_mvh_lib "Boost::program_options")

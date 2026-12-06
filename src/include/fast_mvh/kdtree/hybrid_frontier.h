@@ -9,7 +9,7 @@
 // * Once the state holds >= min_size points AND the running mean scan length of flat queries reaches
 //   mean_scan comparisons, the set is promoted (once) into a dynamic (D-1)-d K-d tree
 //   (Shahaf: insertion + tombstones + amortized rebuild, lo/hi corner pruning), with
-//   dimension-sized nodes and iterative traversal.
+//   dimension-sized nodes, optional bucketed leaves (leaf_size >= 1), and iterative traversal.
 //
 // Both representations answer the same existence predicates over the same live set, so every
 // search decision is identical to Maya's linear list.
@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace fast_mvh {
@@ -25,6 +26,7 @@ namespace fast_mvh {
 struct PromotionPolicy {
     size_t min_size = 8;      // never promote below this many live points
     uint64_t mean_scan = 64;  // promote when mean flat comparisons per query >= this
+    size_t leaf_size = 1;     // max points per leaf bucket during static build/rebuild
 };
 
 template <int D>
@@ -36,14 +38,17 @@ public:
     // Witness results for LOCALDOMCHECK.
     enum Witness : int { NONE = 0, TR_ONLY = 1, FULL = 2 };
 
-    explicit HybridFrontier(PromotionPolicy pol = {}) : pol_(pol) {}
+    explicit HybridFrontier(PromotionPolicy pol = {}) : pol_(pol) {
+        if (pol_.leaf_size == 0) pol_.leaf_size = 1;
+    }
 
     size_t size() const noexcept { return live_; }
     size_t max_g0() const noexcept { return max_g0_; }
     bool is_tree() const noexcept { return tree_; }
 
     void clear() {
-        flat_.clear(); nodes_.clear(); root_ = NIL; tree_ = false;
+        flat_.clear(); nodes_.clear(); leaf_pts_.clear(); leaf_dead_.clear();
+        root_ = NIL; tree_ = false;
         live_ = total_ = built_ = max_g0_ = max_cnt_ = 0; q_n_ = q_cmp_ = 0;
     }
 
@@ -62,6 +67,27 @@ public:
             return hit;
         }
         return tree_query<false>(q, cmp) != NONE;
+    }
+
+    // Same as dominated_tr, and writes the refuting truncated vector p[1..D-1] into wit_out[0..P-1].
+    bool dominated_tr_witness(const size_t* q, uint64_t& cmp, size_t* wit_out) const {
+        if (!tree_) {
+            const size_t* a = flat_.data();
+            const size_t n = flat_.size() / D;
+            uint64_t c = 0;
+            bool hit = false;
+            for (size_t i = 0; i < n; ++i, a += D) {
+                ++c;
+                if (le_tr(a, q)) {
+                    std::memcpy(wit_out, a + 1, sizeof(size_t) * P);
+                    hit = true;
+                    break;
+                }
+            }
+            cmp += c; ++q_n_; q_cmp_ += c;
+            return hit;
+        }
+        return tree_query_witness(q, cmp, wit_out);
     }
 
     // FULL: a live p with p <= q in all D coordinates exists (then q is dominated by an expanded path).
@@ -130,6 +156,8 @@ private:
         uint32_t l, r;
         uint32_t axis;
         uint32_t dead;
+        uint32_t b_off; // offset into leaf_pts_ (in points) if b_cnt > 0
+        uint32_t b_cnt; // >0 if this node holds a static leaf bucket of extra points
     };
 
     static bool le_tr(const size_t* a, const size_t* b) {
@@ -147,6 +175,7 @@ private:
         std::vector<const size_t*> pts; pts.reserve(live_);
         for (size_t i = 0; i < live_; ++i) pts.push_back(&flat_[i * D]);
         nodes_.clear(); nodes_.reserve(live_ * 2);
+        leaf_pts_.clear(); leaf_dead_.clear();
         root_ = build(pts, 0, pts.size(), 0);
         tree_ = true; total_ = built_ = live_;
         recompute_max();
@@ -170,10 +199,55 @@ private:
                     res = TR_ONLY;
                 }
             }
+            if (n.b_cnt > 0) {
+                for (uint32_t j = 0; j < n.b_cnt; ++j) {
+                    const uint32_t idx = n.b_off + j;
+                    if (leaf_dead_[idx]) continue;
+                    const size_t* bp = &leaf_pts_[size_t(idx) * D];
+                    ++cmp;
+                    if (le_tr(bp, q)) {
+                        if (!WITNESS || bp[0] <= q[0]) return WITNESS ? FULL : TR_ONLY;
+                        res = TR_ONLY;
+                    }
+                }
+            }
             if (n.r != NIL) stack_.push_back(n.r);
             if (n.l != NIL) stack_.push_back(n.l);
         }
         return res;
+    }
+
+    bool tree_query_witness(const size_t* q, uint64_t& cmp, size_t* wit_out) const {
+        if (root_ == NIL) return false;
+        stack_.clear(); stack_.push_back(root_);
+        while (!stack_.empty()) {
+            const Node& n = nodes_[stack_.back()]; stack_.pop_back();
+            bool prune = false;
+            for (int k = 0; k < P; ++k) if (n.lo[k] > q[mapped(k)]) { prune = true; break; }
+            if (prune) continue;
+            if (!n.dead) {
+                ++cmp;
+                if (le_tr(n.pt, q)) {
+                    std::memcpy(wit_out, n.pt + 1, sizeof(size_t) * P);
+                    return true;
+                }
+            }
+            if (n.b_cnt > 0) {
+                for (uint32_t j = 0; j < n.b_cnt; ++j) {
+                    const uint32_t idx = n.b_off + j;
+                    if (leaf_dead_[idx]) continue;
+                    const size_t* bp = &leaf_pts_[size_t(idx) * D];
+                    ++cmp;
+                    if (le_tr(bp, q)) {
+                        std::memcpy(wit_out, bp + 1, sizeof(size_t) * P);
+                        return true;
+                    }
+                }
+            }
+            if (n.r != NIL) stack_.push_back(n.r);
+            if (n.l != NIL) stack_.push_back(n.l);
+        }
+        return false;
     }
 
     template <class OnKill>
@@ -188,6 +262,20 @@ private:
                 ++cmp;
                 if (le_tr(g, n.pt)) { n.dead = 1; --live_; if (n.pt[0] == max_g0_) ++killed_at_max; on_kill(n.pt); }
             }
+            if (n.b_cnt > 0) {
+                for (uint32_t j = 0; j < n.b_cnt; ++j) {
+                    const uint32_t idx = n.b_off + j;
+                    if (leaf_dead_[idx]) continue;
+                    const size_t* bp = &leaf_pts_[size_t(idx) * D];
+                    ++cmp;
+                    if (le_tr(g, bp)) {
+                        leaf_dead_[idx] = 1;
+                        --live_;
+                        if (bp[0] == max_g0_) ++killed_at_max;
+                        on_kill(bp);
+                    }
+                }
+            }
             if (n.r != NIL) stack_.push_back(n.r);
             if (n.l != NIL) stack_.push_back(n.l);
         }
@@ -199,6 +287,7 @@ private:
         std::memcpy(n.pt, p, sizeof(size_t) * D);
         for (int k = 0; k < P; ++k) n.lo[k] = n.hi[k] = p[mapped(k)];
         n.l = n.r = NIL; n.axis = axis; n.dead = 0;
+        n.b_off = 0; n.b_cnt = 0;
     }
 
     void insert(const size_t* p) {
@@ -228,6 +317,24 @@ private:
     uint32_t build(std::vector<const size_t*>& pts, size_t lo, size_t hi, int depth) {
         if (lo >= hi) return NIL;
         const uint32_t axis = static_cast<uint32_t>(depth % P);
+        if (hi - lo <= pol_.leaf_size) {
+            const uint32_t id = static_cast<uint32_t>(nodes_.size());
+            nodes_.emplace_back();
+            init_node(nodes_[id], pts[lo], axis);
+            if (hi - lo > 1) {
+                nodes_[id].b_off = static_cast<uint32_t>(leaf_dead_.size());
+                nodes_[id].b_cnt = static_cast<uint32_t>(hi - lo - 1);
+                for (size_t j = lo + 1; j < hi; ++j) {
+                    leaf_pts_.insert(leaf_pts_.end(), pts[j], pts[j] + D);
+                    leaf_dead_.push_back(0);
+                    for (int k = 0; k < P; ++k) {
+                        nodes_[id].lo[k] = std::min(nodes_[id].lo[k], pts[j][mapped(k)]);
+                        nodes_[id].hi[k] = std::max(nodes_[id].hi[k], pts[j][mapped(k)]);
+                    }
+                }
+            }
+            return id;
+        }
         const size_t mid = lo + (hi - lo) / 2;
         int m_axis = mapped(axis);
         std::nth_element(pts.begin() + lo, pts.begin() + mid, pts.begin() + hi,
@@ -251,10 +358,23 @@ private:
 
     void rebuild() {
         std::vector<size_t> buf; buf.reserve(live_ * D);
-        for (const Node& n : nodes_) if (!n.dead) buf.insert(buf.end(), n.pt, n.pt + D);
+        for (const Node& n : nodes_) {
+            if (!n.dead) buf.insert(buf.end(), n.pt, n.pt + D);
+            if (n.b_cnt > 0) {
+                for (uint32_t j = 0; j < n.b_cnt; ++j) {
+                    const uint32_t idx = n.b_off + j;
+                    if (!leaf_dead_[idx]) {
+                        const size_t* bp = &leaf_pts_[size_t(idx) * D];
+                        buf.insert(buf.end(), bp, bp + D);
+                    }
+                }
+            }
+        }
         std::vector<const size_t*> pts; pts.reserve(live_);
         for (size_t i = 0; i < buf.size(); i += D) pts.push_back(&buf[i]);
         nodes_.clear();
+        leaf_pts_.clear();
+        leaf_dead_.clear();
         root_ = build(pts, 0, pts.size(), 0);
         total_ = built_ = live_ = pts.size();
         recompute_max();
@@ -263,15 +383,28 @@ private:
     void recompute_max() {
         max_g0_ = 0; max_cnt_ = 0;
         for (const Node& n : nodes_) {
-            if (n.dead) continue;
-            if (n.pt[0] > max_g0_) { max_g0_ = n.pt[0]; max_cnt_ = 1; }
-            else if (n.pt[0] == max_g0_) ++max_cnt_;
+            if (!n.dead) {
+                if (n.pt[0] > max_g0_) { max_g0_ = n.pt[0]; max_cnt_ = 1; }
+                else if (n.pt[0] == max_g0_) ++max_cnt_;
+            }
+            if (n.b_cnt > 0) {
+                for (uint32_t j = 0; j < n.b_cnt; ++j) {
+                    const uint32_t idx = n.b_off + j;
+                    if (!leaf_dead_[idx]) {
+                        const size_t g0 = leaf_pts_[size_t(idx) * D];
+                        if (g0 > max_g0_) { max_g0_ = g0; max_cnt_ = 1; }
+                        else if (g0 == max_g0_) ++max_cnt_;
+                    }
+                }
+            }
         }
     }
 
     PromotionPolicy pol_;
     std::vector<size_t> flat_;
     std::vector<Node> nodes_;
+    std::vector<size_t> leaf_pts_;
+    std::vector<uint8_t> leaf_dead_;
     mutable std::vector<uint32_t> stack_;
     uint32_t root_ = NIL;
     bool tree_ = false;

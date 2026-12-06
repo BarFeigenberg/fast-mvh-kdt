@@ -1,0 +1,6 @@
+[1/6 exp1/V3_legacy] MAI_room_16room_000 M=2 OK rows=27 lazy=0 (0.2s)
+[2/6 exp1/V4_L16] MAI_room_16room_000 M=2 OK rows=36 lazy=18 (0.9s)
+[3/6 exp1/V4_L32] MAI_room_16room_000 M=2 OK rows=21 lazy=18 (1.3s)
+[4/6 exp2/V4_L16] MAI_room_16room_000 M=2 OK rows=15 lazy=5 (0.7s)
+[5/6 exp2/V4_L16] US_Anaheim M=4 OK rows=16 lazy=6 (0.1s)
+[6/6 exp3/amort_V4_L16] US_ChicagoSketch M=2 OK rows=25 lazy=10 (0.3s)
